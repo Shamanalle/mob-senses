@@ -247,6 +247,73 @@ public final class BlockAcoustics {
         return entry.getLocation().distanceTo(exit.getLocation());
     }
 
+    /**
+     * Optical line-of-sight check between {@code start} and {@code end} for flashlight beams and
+     * visual glare. Unlike {@link #traceSingleRay}, lets light pass through air, fluids,
+     * non-tinted glass, open doors/trapdoors/gates, iron bars, fences, chains, and empty collision
+     * shapes, while blocking on {@code tinted_glass}, closed doors/trapdoors, and solid occluding
+     * blocks.
+     */
+    public static boolean hasLightLineOfSight(Level level, Vec3 start, Vec3 end) {
+        if (level == null || start == null || end == null) {
+            return false;
+        }
+        int sx = (int) Math.floor(start.x);
+        int sy = (int) Math.floor(start.y);
+        int sz = (int) Math.floor(start.z);
+        int ex = (int) Math.floor(end.x);
+        int ey = (int) Math.floor(end.y);
+        int ez = (int) Math.floor(end.z);
+        if (sx == ex && sy == ey && sz == ez) {
+            return true;
+        }
+        boolean[] blocked = {false};
+        VoxelRay.walk(start.x, start.y, start.z, end.x, end.y, end.z, 96, (x, y, z) -> {
+            boolean endpoint = (x == sx && y == sy && z == sz) || (x == ex && y == ey && z == ez);
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState state = level.getBlockState(pos);
+            if (state == null || state.isAir()) {
+                return false;
+            }
+            boolean isDoorOrTrapdoor = state.getBlock() instanceof DoorBlock
+                    || state.getBlock() instanceof TrapDoorBlock;
+            if (endpoint && !isDoorOrTrapdoor) {
+                return false;
+            }
+            VoxelShape shape = state.getCollisionShape(level, pos);
+            if (!state.getFluidState().isEmpty() && shape.isEmpty()) {
+                return false;
+            }
+            if (shape.isEmpty() || isOpenableOpen(state)) {
+                return false;
+            }
+            String lower = blockId(state).toLowerCase(Locale.ROOT);
+            if (lower.contains("glass") && !lower.contains("tinted_glass")) {
+                return false;
+            }
+            if (lower.contains("iron_bars")
+                    || lower.contains("_bars")
+                    || lower.contains("fence")
+                    || (lower.contains("chain") && !lower.contains("command_block"))) {
+                return false;
+            }
+            if (shape.clip(start, end, pos) == null) {
+                return false;
+            }
+            if (lower.contains("tinted_glass")
+                    || isDoorOrTrapdoor
+                    || lower.endsWith("_door")
+                    || lower.endsWith(":door")
+                    || lower.contains("trapdoor")
+                    || state.canOcclude()) {
+                blocked[0] = true;
+                return true;
+            }
+            return false;
+        });
+        return !blocked[0];
+    }
+
     public static BlockPos blockUnderEvent(Level level, BlockPos pos) {
         BlockState at = level.getBlockState(pos);
         if (!at.isAir()) {

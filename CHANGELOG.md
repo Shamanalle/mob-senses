@@ -5,6 +5,30 @@ each version is in English, then in Russian.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-07
+
+### English
+
+#### Added
+- **Flashier Flashlights & tactical flashlight support.** Native zero-dependency integration for *Flashier Flashlights* (live ON/OFF state and battery energy, excluding switched-off, depleted, or inventory-stashed flashlights), *Flashier Flashlights Curios Slot* and **Curios API** (`1.16.5 – 26.1`), *`[TaCZ Addon] Gun Flashlight`* (Weak, Strong, and Strobe modes, plus invisible IR mode), *TACZ Open Lights*, *Immersive Flashlights*, *Powered Flashlight*, *TCT Flashlight* (including wearable headlamps), *Another Flashlight Mod*, and *Simple Flashlight*. Shining an active flashlight or headlamp in darkness now casts a bounded directional beam with ambient darkness-contrast scaling, non-tinted glass-safe sightlines (no X-ray through solid walls), fair two-stage reaction when shining on a mob from behind (suspicious glance first, full alert if kept lit), and Stealth HUD light-bar parity.
+- **Superb Warfare (SBW) vehicles & generic motorized vehicles.** Full zero-dependency support for *Superb Warfare* (`v0.8.4 – 1.21`) vehicle-mounted weapons with dual-layer firing detection (sync reflection for hitscan `@ray` lasers, cannons, autocannons, and machine guns plus an expanded projectile scan covering 15 newly added SBW ordnance types including `agm_65`, `kh_39`, `mk_82`, `mk_84`, `sc_250`, `sc_50`, `bor_57`, `mini_bomb`, `melon_bomb`, `food_rain_atom_bomb`, `grapeshot`, `swarm_drone`, `smelly_boy`, `reforging_gravity_ball`, and `reforging_lightning_ball`), unmanned autonomous turrets and artillery (`hpj_11`, `laser_tower`, `waveforce_tower`, `mortar`), tiered vehicle engine acoustics (silent, electric, light, armored, and aircraft tiers plus urgent vehicle horns and loud-engine sound cover masking), opaque armored cabin concealment (`hidePassenger && isEnclosed`: blocks held light, blood scent, and X-ray mob sight while silent inside tanks/APCs without affecting glass cabs or RC drones), generic modded motorized vehicle fallback (including Paper, Purpur, Folia, and Spigot), and live Stealth HUD noise parity.
+- **New server settings & GUI controls.** Available in `mobsenses-server.properties` (auto-upgraded on load), `/mobsenses set|get|reset` (including new `flashlight` and `vehicles` categories), and the *Senses & World* tab:
+  - `flashlight_beam_enabled` (`true` / `false`, default `true`): Enable or disable directional flashlight and headlamp beam detection in darkness.
+  - `flashlight_beam_range` (`0 – 48` blocks, default `24.0`): Maximum open-air beam detection distance in darkness.
+  - `flashlight_beam_angle` (`5° – 60°`, default `25.0`): Maximum beam cone half-angle in degrees.
+  - `vehicle_engine_range` (`0 – 128` blocks, default `24.0`, `0` = disabled): Baseline engine noise radius for motorized vehicles, scaled per acoustic tier from electric drones to armored vehicles and aircraft.
+
+### Русский
+
+#### Добавлено
+- **Поддержка *Flashier Flashlights* и тактических фонариков.** Нативная интеграция без сторонних зависимостей для *Flashier Flashlights* (реальное состояние ВКЛ/ВЫКЛ и заряд батареи, без ложных срабатываний на выключенные, разряженные или убранные в инвентарь фонарики), *Flashier Flashlights Curios Slot* и **Curios API** (`1.16.5 – 26.1`), *`[TaCZ Addon] Gun Flashlight`* (режимы Weak/Strong/Strobe и невидимый для мобов ИК-режим), *TACZ Open Lights*, *Immersive Flashlights*, *Powered Flashlight*, *TCT Flashlight* (включая налобные фонари), *Another Flashlight Mod* и *Simple Flashlight*. Включённый в темноте фонарик или налобник даёт ограниченный направленный луч с контрастным масштабированием от освещённости, честной трассировкой сквозь обычное стекло (без просвечивания глухих стен), справедливой двухфазной реакцией при освещении моба со спины (сначала настороженный разворот, затем полная тревога при удержании луча) и точным отображением на шкале света Stealth HUD.
+- **Техника *Superb Warfare* (SBW) и сторонний моторизованный транспорт.** Полная поддержка бортового вооружения *Superb Warfare* (`v0.8.4 – 1.21`) с двухуровневым обнаружением стрельбы (отражение синхронизируемого состояния для мгновенных `@ray`-лазеров, пушек, автопушек и пулемётов + расширенный поиск снарядов с 15 новыми боеприпасами SBW: `agm_65`, `kh_39`, `mk_82`, `mk_84`, `sc_250`, `sc_50`, `bor_57`, `mini_bomb`, `melon_bomb`, `food_rain_atom_bomb`, `grapeshot`, `swarm_drone`, `smelly_boy`, `reforging_gravity_ball` и `reforging_lightning_ball`), автономных турелей и артиллерии (`hpj_11`, `laser_tower`, `waveforce_tower`, `mortar`), уровневой акустики двигателей (бесшумная техника, электро, лёгкий транспорт, бронетехника и авиация + тревожные гудки и маскировка тихих звуков шумом мотора), скрытности внутри закрытых бронекабин (`hidePassenger && isEnclosed`: блокирует свет в руках, запах крови и рентген-зрение мобов, пока танк или БТР заглушен, не затрагивая остеклённые кабины и RC-дроны), а также универсальной поддержки движения модового транспорта (включая Paper, Purpur, Folia и Spigot) и синхронизации шкалы шума Stealth HUD.
+- **Новые настройки сервера и элементы GUI.** Доступны в `mobsenses-server.properties` (с автообновлением при загрузке), командах `/mobsenses set|get|reset` (включая новые категории `flashlight` и `vehicles`) и на вкладке *Senses & World*:
+  - `flashlight_beam_enabled` (`true` / `false`, по умолчанию `true`): включает или отключает обнаружение направленного луча фонариков и налобных фонарей в темноте.
+  - `flashlight_beam_range` (`0 – 48` блоков, по умолчанию `24.0`): максимальная дальность луча в темноте на открытом воздухе.
+  - `flashlight_beam_angle` (`5° – 60°`, по умолчанию `25.0`): максимальный полуугол конуса луча в градусах.
+  - `vehicle_engine_range` (`0 – 128` блоков, по умолчанию `24.0`, `0` = выкл): базовая дальность шума двигателя моторизованного транспорта, масштабируемая по классам от электромоторов и дронов до бронетехники и авиации.
+
 ## [1.7.2] - 2026-11-27
 
 ### English

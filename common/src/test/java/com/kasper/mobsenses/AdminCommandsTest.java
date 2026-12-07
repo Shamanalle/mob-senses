@@ -284,4 +284,73 @@ class AdminCommandsTest {
         assertFalse(AdminCommands.execute("reset sight_fov_enabled", CONSOLE).refused());
         assertFalse(MobSenses.settings().sightFovEnabled());
     }
+
+    @Test
+    void suggestGetSetV180FlashlightAndVehicleOptionsAndVehicleGameEvents() {
+        List<String> keys = AdminCommands.suggestions("set ", CONSOLE);
+        assertTrue(keys.contains("flashlight_beam_enabled"));
+        assertTrue(keys.contains("flashlight_beam_range"));
+        assertTrue(keys.contains("flashlight_beam_angle"));
+        assertTrue(keys.contains("vehicle_engine_range"));
+
+        assertEquals(List.of("true", "false"), AdminCommands.suggestions("set flashlight_beam_enabled ", CONSOLE));
+        assertTrue(AdminCommands.suggestions("set flashlight_beam_range ", CONSOLE).containsAll(List.of("0", "24", "48")));
+        assertTrue(AdminCommands.suggestions("set flashlight_beam_angle ", CONSOLE).containsAll(List.of("10", "25", "60")));
+        assertTrue(AdminCommands.suggestions("set vehicle_engine_range ", CONSOLE).containsAll(List.of("0", "24", "48")));
+        assertTrue(AdminCommands.suggestions("get fl", CONSOLE).contains("flashlight"));
+        assertTrue(AdminCommands.suggestions("get v", CONSOLE).contains("vehicles"));
+
+        assertFalse(AdminCommands.execute("set flashlight_beam_enabled false", CONSOLE).refused());
+        assertFalse(AdminCommands.execute("set flashlight_beam_range 32", CONSOLE).refused());
+        assertFalse(AdminCommands.execute("set flashlight_beam_angle 18", CONSOLE).refused());
+        assertFalse(AdminCommands.execute("set vehicle_engine_range 30", CONSOLE).refused());
+
+        assertFalse(MobSenses.settings().flashlightBeamEnabled());
+        assertEquals(32.0, MobSenses.settings().flashlightBeamRange(), 1e-6);
+        assertEquals(18.0, MobSenses.settings().flashlightBeamAngle(), 1e-6);
+        assertEquals(30.0, MobSenses.settings().vehicleEngineRange(), 1e-6);
+
+        String flCat = AdminCommands.execute("get flashlight", CONSOLE).toString();
+        assertTrue(flCat.contains("flashlight_beam_enabled"), flCat);
+        assertTrue(flCat.contains("flashlight_beam_range"), flCat);
+        assertTrue(flCat.contains("flashlight_beam_angle"), flCat);
+
+        String vehCat = AdminCommands.execute("get vehicles", CONSOLE).toString();
+        assertTrue(vehCat.contains("vehicle_engine_range"), vehCat);
+
+        assertFalse(AdminCommands.execute("reset vehicle_engine_range", CONSOLE).refused());
+        assertEquals(24.0, MobSenses.settings().vehicleEngineRange(), 1e-6);
+
+        // Verify MobSenses.gameEvent handles Kind.VEHICLE + envMult + HUD reporting + 0 disable
+        java.util.UUID driver = java.util.UUID.randomUUID();
+        MobSenses.coalescer().clear();
+        MobSenses.hud().reset();
+        MobSenses.setLocalPlayerId(driver);
+        try {
+            double tankMult = NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ARMORED, 1.0);
+            MobSenses.gameEvent("mobsenses:vehicle_engine", "minecraft:overworld", 8.0, 64.0, 8.0,
+                    NoiseModel.Posture.WALKING, null, "superbwarfare:m_1a_2", true, tankMult, driver);
+            List<NoiseCoalescer.CoalescedNoise> drained = MobSenses.coalescer().drainWorld("minecraft:overworld");
+            assertEquals(1, drained.size());
+            assertEquals(NoiseModel.Kind.VEHICLE, drained.get(0).kind());
+            assertEquals(24.0 * 1.58, drained.get(0).range(), 1e-6);
+            assertTrue(MobSenses.hud().audibleRangeBlocks() >= 37,
+                    "Stealth HUD must reflect tank engine range: " + MobSenses.hud().audibleRangeBlocks());
+
+            // Non-finite envMultiplier safely produces no event
+            MobSenses.gameEvent("mobsenses:vehicle_engine", "minecraft:overworld", 8.0, 64.0, 8.0,
+                    NoiseModel.Posture.WALKING, null, "superbwarfare:m_1a_2", true, Double.NaN, driver);
+            assertTrue(MobSenses.coalescer().drainWorld("minecraft:overworld").isEmpty());
+
+            // vehicle_engine_range=0 suppresses vehicle engine events
+            assertFalse(AdminCommands.execute("set vehicle_engine_range 0", CONSOLE).refused());
+            MobSenses.gameEvent("mobsenses:vehicle_engine", "minecraft:overworld", 8.0, 64.0, 8.0,
+                    NoiseModel.Posture.WALKING, null, "superbwarfare:m_1a_2", true, tankMult, driver);
+            assertTrue(MobSenses.coalescer().drainWorld("minecraft:overworld").isEmpty());
+        } finally {
+            MobSenses.setLocalPlayerId(null);
+            MobSenses.hud().reset();
+            MobSenses.coalescer().clear();
+        }
+    }
 }

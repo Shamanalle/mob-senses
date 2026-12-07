@@ -540,8 +540,10 @@ public abstract class SettingsScreen extends BaseScreen {
                 s.voiceRange(), 0.0, 48.0, 1.0, SettingsScreen::fmtBlocks, "voice_range", editable);
         y += 21;
 
-        addServerSlider(x, y, w, "gui.mobsenses.hearing.whisper_multiplier", "gui.mobsenses.hearing.whisper_multiplier.tip",
+        addServerSlider(x, y, colW, "gui.mobsenses.hearing.whisper_multiplier", "gui.mobsenses.hearing.whisper_multiplier.tip",
                 s.voiceWhisperMultiplier(), 0.0, 1.00, 0.05, SettingsScreen::fmtPct01, "voice_whisper_multiplier", editable);
+        addServerSlider(rightX, y, rightW, "gui.mobsenses.hearing.vehicle_engine_range", "gui.mobsenses.hearing.vehicle_engine_range.tip",
+                s.vehicleEngineRange(), 0.0, 128.0, 1.0, SettingsScreen::fmtBlocks, "vehicle_engine_range", editable);
         y += 23;
 
         // 3. Sight, Darkness & Blood Scent
@@ -564,6 +566,16 @@ public abstract class SettingsScreen extends BaseScreen {
                 s.sightBackSenseRange(), 0.0, 8.0, 0.5, SettingsScreen::fmtBackSense, "sight_back_sense_range", editable);
         addServerToggle(rightX, y, rightW, "gui.mobsenses.sight.torchlight_penalty", "gui.mobsenses.sight.torchlight_penalty.tip",
                 s.heldLightEnabled(), "held_light_enabled", editable);
+        y += 21;
+
+        addServerToggle(x, y, colW, "gui.mobsenses.sight.flashlight_beam", "gui.mobsenses.sight.flashlight_beam.tip",
+                s.flashlightBeamEnabled(), "flashlight_beam_enabled", editable);
+        addServerSlider(rightX, y, rightW, "gui.mobsenses.sight.flashlight_beam_range", "gui.mobsenses.sight.flashlight_beam_range.tip",
+                s.flashlightBeamRange(), 0.0, 48.0, 1.0, SettingsScreen::fmtBlocks, "flashlight_beam_range", editable);
+        y += 21;
+
+        addServerSlider(x, y, w, "gui.mobsenses.sight.flashlight_beam_angle", "gui.mobsenses.sight.flashlight_beam_angle.tip",
+                s.flashlightBeamAngle(), 5.0, 60.0, 1.0, SettingsScreen::fmtDegrees, "flashlight_beam_angle", editable);
         y += 21;
 
         addServerToggle(x, y, colW, "gui.mobsenses.sight.darkness_stealth", "gui.mobsenses.sight.darkness_stealth.tip",

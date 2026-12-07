@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "Ángulo FOV",
   "gui.mobsenses.sight.fov_degrees.tip": "Amplitud horizontal en grados del cono de visión cuando el FOV direccional está activo (60°–360°, 150° por defecto).",
   "gui.mobsenses.sight.back_sense_range": "Sexto sentido",
-  "gui.mobsenses.sight.back_sense_range.tip": "Radio cercano a espaldas del mob donde acercarse demasiado aún te delata (0 m = punto ciego total)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Radio cercano a espaldas del mob donde acercarse demasiado aún te delata (0 m = punto ciego total).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Ruido de motores",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Radio base audible en bloques para motores de vehículos (0 = desactivado; escala según la categoría de eléctrico a aéreo).",
+  "gui.mobsenses.sight.flashlight_beam": "Haz de linterna",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Alumbrar a los mobs en la oscuridad con una linterna o frontal activo los alerta si hay línea de visión despejada.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Alcance del haz",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Distancia máxima de detección del haz direccional de linterna en bloques (0–48 m, 24 m por defecto).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Semiángulo del haz",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Semiángulo máximo del cono direccional de detección de la linterna en grados (5°–60°, 25° por defecto)."
 }

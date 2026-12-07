@@ -24,7 +24,8 @@ public final class NoiseModel {
         BELL(40.0, false),
         NOTE_BLOCK(28.0, false),
         EAT(8.0, true),
-        VOICE(16.0, true);
+        VOICE(16.0, true),
+        VEHICLE(24.0, false);
 
         private final double defaultRange;
         private final boolean requiresPlayerSource;
@@ -46,6 +47,15 @@ public final class NoiseModel {
         public boolean requiresPlayerSource() {
             return requiresPlayerSource;
         }
+    }
+
+    /** Acoustic tiers for motorized vehicles, scaled relative to {@link ServerSettings#vehicleEngineRange()}. */
+    public enum VehicleTier {
+        SILENT,
+        ELECTRIC,
+        LIGHT,
+        ARMORED,
+        AIRCRAFT
     }
 
     /** How the player is moving when making a step or landing noise. */
@@ -143,6 +153,8 @@ public final class NoiseModel {
             case "gunshot":
             case "gunshot_silenced":
             case "bullet_impact":
+            case "vehicle_cannon":
+            case "vehicle_laser":
                 return Kind.GUNSHOT;
             case "explode":
             case "lightning_strike":
@@ -163,6 +175,9 @@ public final class NoiseModel {
                 return Kind.EAT;
             case "voice":
                 return Kind.VOICE;
+            case "vehicle_engine":
+            case "vehicle_horn":
+                return Kind.VEHICLE;
             default:
                 return null;
         }
@@ -347,6 +362,26 @@ public final class NoiseModel {
                 if ("bullet_impact".equals(id)) {
                     return settings != null ? settings.bulletImpactRange() : 20.0;
                 }
+                if ("vehicle_cannon".equals(id)) {
+                    if (settings != null) {
+                        Double override = settings.findGunRangeOverride(blockId, false);
+                        if (override != null) {
+                            return override.doubleValue();
+                        }
+                        return settings.gunshotRange() * (56.0 / 44.0);
+                    }
+                    return 56.0;
+                }
+                if ("vehicle_laser".equals(id)) {
+                    if (settings != null) {
+                        Double override = settings.findGunRangeOverride(blockId, false);
+                        if (override != null) {
+                            return override.doubleValue();
+                        }
+                        return settings.gunshotRange() * (32.0 / 44.0);
+                    }
+                    return 32.0;
+                }
                 return settings != null ? settings.gunRangeFor(blockId, false) : Kind.GUNSHOT.defaultRange();
             }
             case EXPLOSION: {
@@ -365,6 +400,13 @@ public final class NoiseModel {
             }
             case VOICE:
                 return settings != null ? settings.voiceRange() : Kind.VOICE.defaultRange();
+            case VEHICLE: {
+                double cfg = settings != null ? settings.vehicleEngineRange() : Kind.VEHICLE.defaultRange();
+                if (cfg <= 0.0) {
+                    return 0.0;
+                }
+                return "vehicle_horn".equals(id) ? cfg * (38.0 / 24.0) : cfg;
+            }
             default:
                 return 0.0;
         }
@@ -751,9 +793,29 @@ public final class NoiseModel {
         }
         String full = entityTypeId.trim().toLowerCase(Locale.ROOT);
         String name = normalizeEvent(full);
+        if (full.startsWith("superbwarfare:") || full.startsWith("sbw:")) {
+            if (isSbwNonBulletEntity(name)) {
+                return false;
+            }
+            return name.contains("bullet") || name.contains("projectile")
+                    || name.contains("pellet") || name.contains("shell")
+                    || name.contains("rocket") || name.contains("missile")
+                    || name.contains("grenade") || name.contains("ammo")
+                    || name.contains("slug") || name.contains("mortar")
+                    || name.contains("rpg") || name.contains("flechette")
+                    || name.contains("dart") || name.contains("electrode")
+                    || name.contains("laser") || name.contains("beam")
+                    || name.contains("plasma") || name.contains("bolt")
+                    || name.contains("bomb") || name.contains("grapeshot")
+                    || name.contains("swarm_drone")
+                    || "agm_65".equals(name) || "kh_39".equals(name)
+                    || "mk_82".equals(name) || "mk_84".equals(name)
+                    || "sc_250".equals(name) || "sc_50".equals(name)
+                    || "bor_57".equals(name) || "smelly_boy".equals(name)
+                    || name.contains("gravity_ball") || name.contains("lightning_ball");
+        }
         if (full.startsWith("tacz:") || full.startsWith("pointblank:")
                 || full.startsWith("cgm:") || full.startsWith("scguns:")
-                || full.startsWith("superbwarfare:") || full.startsWith("sbw:")
                 || full.startsWith("jeg:") || full.startsWith("irons_artifice:")
                 || full.startsWith("musketmod:")
                 || full.startsWith("ava:") || full.startsWith("flansmod:")
@@ -776,6 +838,305 @@ public final class NoiseModel {
                 || name.endsWith("_pellet")
                 || name.equals("slug")
                 || name.endsWith("_slug");
+    }
+
+    private static boolean isSbwNonBulletEntity(String name) {
+        if (name.startsWith("sodayo_pick_up") || name.endsWith("_tower")) {
+            return true;
+        }
+        switch (name) {
+            case "mortar":
+            case "flare_decoy":
+            case "smoke_decoy":
+            case "claymore":
+            case "blu_43":
+            case "tm_62":
+            case "ptkm_1r":
+            case "sea_mine":
+            case "c4":
+            case "c4_bomb":
+            case "edd":
+            case "medical_kit":
+            case "food_rain_item":
+            case "sword_wave":
+            case "drone":
+            case "fpv_drone":
+            case "turret_wreck":
+            case "rc_operator_body":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Whether {@code entityTypeId} is heavy vehicle/artillery ordnance (tank/artillery cannon shells,
+     * mortar shells, rockets, guided missiles, aerial bombs, canister grapeshot, loitering munitions)
+     * that should emit {@code mobsenses:vehicle_cannon} rather than a standard rifle/MG gunshot.
+     */
+    public static boolean isHeavyOrdnanceEntity(String entityTypeId) {
+        if (entityTypeId == null || entityTypeId.isEmpty()
+                || isNonFirearmProjectile(entityTypeId)
+                || isLaserOrdnanceEntity(entityTypeId)) {
+            return false;
+        }
+        String full = entityTypeId.trim().toLowerCase(Locale.ROOT);
+        String name = normalizeEvent(full);
+        if (name.isEmpty()) {
+            return false;
+        }
+        if ((full.startsWith("superbwarfare:") || full.startsWith("sbw:")) && isSbwNonBulletEntity(name)) {
+            return false;
+        }
+        if ("mortar".equals(name) || "c4".equals(name) || "c4_bomb".equals(name)
+                || name.startsWith("sodayo_pick_up") || name.endsWith("_tower")) {
+            return false;
+        }
+        if ("cannon_shell".equals(name)
+                || (name.contains("cannon_shell") && !name.contains("small_"))) {
+            return true;
+        }
+        return name.contains("mortar_shell")
+                || name.contains("artillery_shell")
+                || name.contains("howitzer_shell")
+                || name.contains("tank_shell")
+                || name.contains("grapeshot")
+                || name.contains("swarm_drone")
+                || name.contains("missile")
+                || name.contains("rocket")
+                || name.contains("bomb")
+                || "agm_65".equals(name)
+                || "kh_39".equals(name)
+                || "mk_82".equals(name)
+                || "mk_84".equals(name)
+                || "sc_250".equals(name)
+                || "sc_50".equals(name)
+                || "bor_57".equals(name)
+                || "smelly_boy".equals(name);
+    }
+
+    /**
+     * Whether {@code entityTypeId} is a directed-energy or laser projectile entity (such as Superb
+     * Warfare's {@code high_energy_laser}, {@code reforging_laser}, {@code prismatic_bolt},
+     * {@code reforging_gravity_ball}, or {@code reforging_lightning_ball}), excluding static towers
+     * and handheld designators.
+     */
+    public static boolean isLaserOrdnanceEntity(String entityTypeId) {
+        if (entityTypeId == null || entityTypeId.isEmpty()) {
+            return false;
+        }
+        String name = normalizeEvent(entityTypeId);
+        if (name.isEmpty() || name.endsWith("_tower") || name.contains("designator")
+                || "beacon_beam".equals(name)) {
+            return false;
+        }
+        return "laser".equals(name)
+                || name.endsWith("_laser")
+                || name.startsWith("laser_")
+                || name.contains("prismatic_bolt")
+                || name.contains("gravity_ball")
+                || name.contains("lightning_ball")
+                || "beam".equals(name)
+                || name.endsWith("_beam")
+                || name.contains("plasma_bolt")
+                || name.contains("plasma_beam");
+    }
+
+    /**
+     * Whether {@code entityTypeId} is a vanilla non-motorized mount (boats, rafts, horses, camels,
+     * pigs, striders, llamas, happy ghast) that already emits vanilla game events and should never
+     * produce motorized engine noise. Vanilla minecarts return {@code false} so rolling rails can
+     * still be heard.
+     */
+    public static boolean isSilentVanillaMount(String entityTypeId) {
+        if (entityTypeId == null || entityTypeId.isEmpty()) {
+            return false;
+        }
+        String full = entityTypeId.trim().toLowerCase(Locale.ROOT);
+        int colon = full.indexOf(':');
+        if (colon >= 0 && !full.startsWith("minecraft:")) {
+            return false;
+        }
+        String name = colon >= 0 ? full.substring(colon + 1) : full;
+        if (name.isEmpty()) {
+            return false;
+        }
+        if ("boat".equals(name) || name.endsWith("_boat")
+                || "raft".equals(name) || name.endsWith("_raft")) {
+            return true;
+        }
+        switch (name) {
+            case "horse":
+            case "donkey":
+            case "mule":
+            case "skeleton_horse":
+            case "zombie_horse":
+            case "camel":
+            case "pig":
+            case "strider":
+            case "llama":
+            case "trader_llama":
+            case "happy_ghast":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Classifies a vehicle entity by its registry ID and optional Superb Warfare {@code VehicleType}
+     * enum name into its acoustic {@link VehicleTier}. Specific entity-ID rules take precedence over
+     * {@code sbwVehicleTypeName} to handle SBW exceptions ({@code vehicle_assembling_table},
+     * {@code air_sheep}, {@code wheel_chair}, {@code tom_6}, {@code kv_16}, {@code kirov},
+     * {@code plz_05}, {@code fh_77bw}).
+     */
+    public static VehicleTier classifyVehicleTier(String entityTypeId, String sbwVehicleTypeName) {
+        boolean hasId = entityTypeId != null && !entityTypeId.trim().isEmpty();
+        boolean hasType = sbwVehicleTypeName != null && !sbwVehicleTypeName.trim().isEmpty();
+        if (!hasId && !hasType) {
+            return VehicleTier.SILENT;
+        }
+        if (hasId && isSilentVanillaMount(entityTypeId)) {
+            return VehicleTier.SILENT;
+        }
+        String name = hasId ? normalizeEvent(entityTypeId) : "";
+        if (!name.isEmpty()) {
+            if (name.startsWith("sodayo_pick_up")) {
+                return VehicleTier.LIGHT;
+            }
+            switch (name) {
+                case "turret_wreck":
+                case "vehicle_assembling_table":
+                case "air_sheep":
+                case "rc_operator_body":
+                case "mortar":
+                case "type_63":
+                case "mk_42":
+                case "mle_1934":
+                case "bl_132":
+                case "annihilator":
+                case "hpj_11":
+                case "laser_tower":
+                case "waveforce_tower":
+                case "tow":
+                    return VehicleTier.SILENT;
+                case "wheel_chair":
+                case "drone":
+                case "fpv_drone":
+                    return VehicleTier.ELECTRIC;
+                case "truck":
+                case "speedboat":
+                case "tiny_speedboat":
+                case "tom_6":
+                case "kv_16":
+                case "happiest_ghast":
+                    return VehicleTier.LIGHT;
+                case "lav_150":
+                case "lav_25":
+                case "lav_ad":
+                case "bmp_2":
+                case "bradley":
+                case "ztz_99a":
+                case "t_90a":
+                case "m_1a_2":
+                case "yx_100":
+                case "prism_tank":
+                case "plz_05":
+                case "fh_77bw":
+                case "kirov":
+                    return VehicleTier.ARMORED;
+                case "ah_6":
+                case "mi_28":
+                case "a_10a":
+                case "j_16":
+                case "ju_87":
+                case "ac_130h":
+                    return VehicleTier.AIRCRAFT;
+                default:
+                    break;
+            }
+        }
+        if (hasType) {
+            String type = sbwVehicleTypeName.trim().toUpperCase(Locale.ROOT);
+            switch (type) {
+                case "ARTILLERY":
+                case "DEFENSE":
+                case "EMPTY":
+                    return VehicleTier.SILENT;
+                case "RC":
+                    return VehicleTier.ELECTRIC;
+                case "CAR":
+                case "BOAT":
+                case "AIRSHIP":
+                case "SPECIAL":
+                    return VehicleTier.LIGHT;
+                case "TANK":
+                case "APC":
+                case "AA":
+                    return VehicleTier.ARMORED;
+                case "HELICOPTER":
+                case "AIRPLANE":
+                    return VehicleTier.AIRCRAFT;
+                default:
+                    break;
+            }
+        }
+        return !name.isEmpty() ? VehicleTier.LIGHT : VehicleTier.SILENT;
+    }
+
+    /**
+     * Acoustic multiplier relative to the {@code 24.0}-block {@link ServerSettings#vehicleEngineRange()}
+     * baseline for a vehicle of {@code tier} running at normalized {@code throttle} ({@code <= 0} is
+     * silent; positive values interpolate across the tier's range and clamp at {@code 1.0}):
+     * <ul>
+     *   <li>{@link VehicleTier#SILENT}: {@code 0.0}</li>
+     *   <li>{@link VehicleTier#ELECTRIC}: {@code 0.25..0.58} ({@code ~6..14} blocks at 24m baseline)</li>
+     *   <li>{@link VehicleTier#LIGHT}: {@code 0.67..1.08} ({@code ~16..26} blocks)</li>
+     *   <li>{@link VehicleTier#ARMORED}: {@code 1.08..1.58} ({@code ~26..38} blocks)</li>
+     *   <li>{@link VehicleTier#AIRCRAFT}: {@code 1.67..2.33} ({@code ~40..56} blocks)</li>
+     * </ul>
+     */
+    public static double vehicleEngineMultiplier(VehicleTier tier, double throttle) {
+        if (tier == null || tier == VehicleTier.SILENT || !Double.isFinite(throttle) || !(throttle > 0.0)) {
+            return 0.0;
+        }
+        double t = Math.min(1.0, throttle);
+        double min;
+        double max;
+        switch (tier) {
+            case ELECTRIC:
+                min = 0.25;
+                max = 0.58;
+                break;
+            case LIGHT:
+                min = 0.67;
+                max = 1.08;
+                break;
+            case ARMORED:
+                min = 1.08;
+                max = 1.58;
+                break;
+            case AIRCRAFT:
+                min = 1.67;
+                max = 2.33;
+                break;
+            default:
+                return 0.0;
+        }
+        return min + (max - min) * t;
+    }
+
+    /**
+     * Base open-air engine noise radius in blocks for {@code tier} at {@code throttle} under
+     * {@code settings} ({@code 0.0} when {@link ServerSettings#vehicleEngineRange()} is {@code 0},
+     * {@code tier} is {@link VehicleTier#SILENT}, or {@code throttle <= 0}).
+     */
+    public static double vehicleEngineRange(VehicleTier tier, double throttle, ServerSettings settings) {
+        double base = settings != null ? settings.vehicleEngineRange() : Kind.VEHICLE.defaultRange();
+        if (base <= 0.0) {
+            return 0.0;
+        }
+        return base * vehicleEngineMultiplier(tier, throttle);
     }
 
     /**

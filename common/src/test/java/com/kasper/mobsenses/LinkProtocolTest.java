@@ -208,4 +208,60 @@ public class LinkProtocolTest {
         link.resetClientState();
         assertEquals(StealthHudState.ALERT_CALM, MobSenses.hud().mobAlertLevel());
     }
+
+    @Test
+    @DisplayName("LinkProtocol syncs v1.8.0 flashlight & vehicle settings and stays backward-compatible with older servers")
+    void flashlightAndVehicleSyncAndBackwardCompat(@TempDir Path dir) {
+        MobSenses.start(dir, new MobSenses.Platform("Forge", "1.20.1"), false);
+        ServerSettings server = MobSenses.settings();
+        assertTrue(server.setOption("flashlight_beam_enabled", "false"));
+        assertTrue(server.setOption("flashlight_beam_range", "36"));
+        assertTrue(server.setOption("flashlight_beam_angle", "15"));
+        assertTrue(server.setOption("vehicle_engine_range", "40"));
+
+        ServerLink link = MobSenses.serverLink();
+        byte[] packet = LinkProtocol.encodeState(server, "minecraft:overworld", true);
+        assertTrue(link.onStatePacket(packet));
+
+        ServerSettings remote = link.remoteSettings();
+        assertFalse(remote.flashlightBeamEnabled());
+        assertEquals(36.0, remote.flashlightBeamRange(), 1e-6);
+        assertEquals(15.0, remote.flashlightBeamAngle(), 1e-6);
+        assertEquals(40.0, remote.vehicleEngineRange(), 1e-6);
+
+        // Backward compatibility: older server state packet omitting all 4 new keys falls back to defaults
+        Properties legacy = new Properties();
+        legacy.setProperty("v", "1");
+        legacy.setProperty("preset", "default");
+        legacy.setProperty("hearing", "1.25");
+        assertTrue(link.onState(legacy));
+        assertEquals(1.25, link.remoteSettings().hearing(), 1e-6);
+        assertTrue(link.remoteSettings().flashlightBeamEnabled());
+        assertEquals(24.0, link.remoteSettings().flashlightBeamRange(), 1e-6);
+        assertEquals(25.0, link.remoteSettings().flashlightBeamAngle(), 1e-6);
+        assertEquals(24.0, link.remoteSettings().vehicleEngineRange(), 1e-6);
+
+        // Admin command over LinkProtocol updates new keys cleanly
+        AdminCommands.Context adminCtx = new AdminCommands.Context() {
+            @Override
+            public String language() {
+                return "en_us";
+            }
+
+            @Override
+            public String world() {
+                return "minecraft:overworld";
+            }
+
+            @Override
+            public List<String> worlds() {
+                return Jv.listOf("minecraft:overworld");
+            }
+        };
+        Properties reply = LinkProtocol.executeAdmin(
+                LinkProtocol.buildAdmin("set vehicle_engine_range 32", "en_us"), adminCtx);
+        assertTrue(link.onAdminReply(reply));
+        assertTrue(link.lastReplyOk());
+        assertEquals(32.0, MobSenses.settings().vehicleEngineRange(), 1e-6);
+    }
 }

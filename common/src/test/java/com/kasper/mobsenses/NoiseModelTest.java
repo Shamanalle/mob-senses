@@ -299,4 +299,201 @@ class NoiseModelTest {
         assertEquals(29, NoiseModel.extractFirearmAmmo("{GunId:\"tacz:ak47\",GunCurrentAmmoCount:29}"));
         assertEquals(11, NoiseModel.extractFirearmAmmo("{AmmoCount:11}"));
     }
+
+    @Test
+    void vehicleEventsTiersThrottleScalingAndPerWeaponOverridesWork() {
+        assertEquals(24.0, NoiseModel.Kind.VEHICLE.defaultRange(), 1e-9);
+        assertFalse(NoiseModel.Kind.VEHICLE.requiresPlayerSource());
+
+        assertEquals(NoiseModel.Kind.VEHICLE, NoiseModel.classifyEvent("mobsenses:vehicle_engine"));
+        assertEquals(NoiseModel.Kind.VEHICLE, NoiseModel.classifyEvent("mobsenses:vehicle_horn"));
+        assertEquals(NoiseModel.Kind.GUNSHOT, NoiseModel.classifyEvent("mobsenses:vehicle_cannon"));
+        assertEquals(NoiseModel.Kind.GUNSHOT, NoiseModel.classifyEvent("mobsenses:vehicle_laser"));
+
+        ServerSettings settings = new ServerSettings(null);
+        assertEquals(24.0, NoiseModel.baseRange("mobsenses:vehicle_engine", NoiseModel.Posture.WALKING, null, null, settings), 1e-6);
+        assertEquals(38.0, NoiseModel.baseRange("mobsenses:vehicle_horn", NoiseModel.Posture.WALKING, null, null, settings), 1e-6);
+        assertEquals(56.0, NoiseModel.baseRange("mobsenses:vehicle_cannon", NoiseModel.Posture.WALKING, null, "superbwarfare:m_1a_2", settings), 1e-6);
+        assertEquals(32.0, NoiseModel.baseRange("mobsenses:vehicle_laser", NoiseModel.Posture.WALKING, null, "superbwarfare:prism_tank", settings), 1e-6);
+
+        // Scaling with gunshot_range and preserving per-weapon gun.<id>.range overrides via blockId
+        settings.setGunshotRange(88.0);
+        assertEquals(112.0, NoiseModel.baseRange("mobsenses:vehicle_cannon", NoiseModel.Posture.WALKING, null, "superbwarfare:t_90a", settings), 1e-6);
+        assertEquals(64.0, NoiseModel.baseRange("mobsenses:vehicle_laser", NoiseModel.Posture.WALKING, null, "superbwarfare:prism_tank", settings), 1e-6);
+
+        settings.setGunRange("superbwarfare:t_90a", 75.0);
+        settings.setGunRange("superbwarfare:prism_tank", 40.0);
+        assertEquals(75.0, NoiseModel.baseRange("mobsenses:vehicle_cannon", NoiseModel.Posture.WALKING, null, "superbwarfare:t_90a Main", settings), 1e-6);
+        assertEquals(40.0, NoiseModel.baseRange("mobsenses:vehicle_laser", NoiseModel.Posture.WALKING, null, "superbwarfare:prism_tank Laser", settings), 1e-6);
+
+        // vehicle_engine_range=0 disables vehicle engine & horn
+        settings.setVehicleEngineRange(0.0);
+        assertEquals(0.0, NoiseModel.baseRange("mobsenses:vehicle_engine", NoiseModel.Posture.WALKING, null, null, settings), 1e-6);
+        assertEquals(0.0, NoiseModel.baseRange("mobsenses:vehicle_horn", NoiseModel.Posture.WALKING, null, null, settings), 1e-6);
+        assertEquals(0.0, NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.AIRCRAFT, 1.0, settings), 1e-6);
+
+        settings.setVehicleEngineRange(24.0);
+        // VehicleTier classification across all SBW categories + tricky exceptions
+        for (String id : new String[]{
+                "superbwarfare:turret_wreck", "superbwarfare:vehicle_assembling_table", "superbwarfare:air_sheep",
+                "superbwarfare:mortar", "superbwarfare:type_63", "superbwarfare:mk_42", "superbwarfare:mle_1934",
+                "superbwarfare:bl_132", "superbwarfare:annihilator", "superbwarfare:hpj_11",
+                "superbwarfare:laser_tower", "superbwarfare:waveforce_tower", "superbwarfare:tow"}) {
+            assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier(id, null), id);
+        }
+        // Special SBW exceptions overriding sbwVehicleTypeName
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier("superbwarfare:vehicle_assembling_table", "CAR"));
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier("superbwarfare:air_sheep", "AIRSHIP"));
+        assertEquals(NoiseModel.VehicleTier.ELECTRIC, NoiseModel.classifyVehicleTier("superbwarfare:wheel_chair", "CAR"));
+        assertEquals(NoiseModel.VehicleTier.ELECTRIC, NoiseModel.classifyVehicleTier("superbwarfare:drone", "RC"));
+        assertEquals(NoiseModel.VehicleTier.ELECTRIC, NoiseModel.classifyVehicleTier("superbwarfare:fpv_drone", "RC"));
+        assertEquals(NoiseModel.VehicleTier.LIGHT, NoiseModel.classifyVehicleTier("superbwarfare:tom_6", "AIRPLANE"));
+        assertEquals(NoiseModel.VehicleTier.LIGHT, NoiseModel.classifyVehicleTier("superbwarfare:kv_16", "AIRPLANE"));
+        assertEquals(NoiseModel.VehicleTier.LIGHT, NoiseModel.classifyVehicleTier("superbwarfare:happiest_ghast", "AIRSHIP"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("superbwarfare:kirov", "AIRSHIP"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("superbwarfare:plz_05", "ARTILLERY"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("superbwarfare:fh_77bw", "ARTILLERY"));
+
+        for (String id : new String[]{
+                "superbwarfare:sodayo_pick_up", "superbwarfare:sodayo_pick_up_hmg",
+                "superbwarfare:sodayo_pick_up_rocket", "superbwarfare:sodayo_pick_up_tow",
+                "superbwarfare:truck", "superbwarfare:speedboat", "superbwarfare:tiny_speedboat",
+                "minecraft:minecart", "automobility:automobile"}) {
+            assertEquals(NoiseModel.VehicleTier.LIGHT, NoiseModel.classifyVehicleTier(id, null), id);
+        }
+        for (String id : new String[]{
+                "superbwarfare:lav_150", "superbwarfare:lav_25", "superbwarfare:lav_ad",
+                "superbwarfare:bmp_2", "superbwarfare:bradley", "superbwarfare:ztz_99a",
+                "superbwarfare:t_90a", "superbwarfare:m_1a_2", "superbwarfare:yx_100",
+                "superbwarfare:prism_tank"}) {
+            assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier(id, null), id);
+        }
+        for (String id : new String[]{
+                "superbwarfare:ah_6", "superbwarfare:mi_28", "superbwarfare:a_10a",
+                "superbwarfare:j_16", "superbwarfare:ju_87", "superbwarfare:ac_130h"}) {
+            assertEquals(NoiseModel.VehicleTier.AIRCRAFT, NoiseModel.classifyVehicleTier(id, null), id);
+        }
+
+        // Datapack fallback via sbwVehicleTypeName
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier("datapack:gun", "DEFENSE"));
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier("datapack:gun", "ARTILLERY"));
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier("datapack:bench", "EMPTY"));
+        assertEquals(NoiseModel.VehicleTier.ELECTRIC, NoiseModel.classifyVehicleTier("datapack:micro_rc", "RC"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("datapack:leopard2", "TANK"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("datapack:btr", "APC"));
+        assertEquals(NoiseModel.VehicleTier.ARMORED, NoiseModel.classifyVehicleTier("datapack:gepard", "AA"));
+        assertEquals(NoiseModel.VehicleTier.AIRCRAFT, NoiseModel.classifyVehicleTier("datapack:apache", "HELICOPTER"));
+        assertEquals(NoiseModel.VehicleTier.AIRCRAFT, NoiseModel.classifyVehicleTier("datapack:f16", "AIRPLANE"));
+        assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier(null, null));
+
+        // Silent vanilla mounts vs motorized boats/minecarts
+        for (String mount : new String[]{
+                "minecraft:boat", "minecraft:chest_boat", "minecraft:oak_boat", "minecraft:oak_chest_boat",
+                "minecraft:bamboo_raft", "minecraft:bamboo_chest_raft", "minecraft:horse", "minecraft:donkey",
+                "minecraft:mule", "minecraft:skeleton_horse", "minecraft:zombie_horse", "minecraft:camel",
+                "minecraft:pig", "minecraft:strider", "minecraft:llama", "minecraft:trader_llama",
+                "minecraft:happy_ghast"}) {
+            assertTrue(NoiseModel.isSilentVanillaMount(mount), mount);
+            assertEquals(NoiseModel.VehicleTier.SILENT, NoiseModel.classifyVehicleTier(mount, null), mount);
+        }
+        assertFalse(NoiseModel.isSilentVanillaMount("minecraft:minecart"));
+        assertFalse(NoiseModel.isSilentVanillaMount("superbwarfare:speedboat"));
+        assertFalse(NoiseModel.isSilentVanillaMount("superbwarfare:tiny_speedboat"));
+        assertFalse(NoiseModel.isSilentVanillaMount("superbwarfare:happiest_ghast"));
+
+        // Multiplier bounds & throttle clamping
+        assertEquals(0.0, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.SILENT, 1.0), 1e-9);
+        assertEquals(0.0, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ARMORED, 0.0), 1e-9);
+        assertEquals(0.0, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ARMORED, -0.5), 1e-9);
+        assertEquals(0.0, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ARMORED, Double.NaN), 1e-9);
+        assertEquals(0.58, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ELECTRIC, 1.0), 1e-9);
+        assertEquals(1.08, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.LIGHT, 1.0), 1e-9);
+        assertEquals(1.58, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.ARMORED, 1.0), 1e-9);
+        assertEquals(2.33, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.AIRCRAFT, 1.0), 1e-9);
+        assertEquals(2.33, NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.AIRCRAFT, 1.35), 1e-9);
+
+        double elecLow = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.ELECTRIC, 0.01, settings);
+        double elecHigh = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.ELECTRIC, 1.0, settings);
+        double lightHigh = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.LIGHT, 1.0, settings);
+        double armorHigh = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.ARMORED, 1.0, settings);
+        double airHigh = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.AIRCRAFT, 1.0, settings);
+        assertTrue(elecLow >= 6.0 && elecHigh <= 14.0, elecLow + ".." + elecHigh);
+        assertTrue(lightHigh > 24.0 && lightHigh <= 26.5, "light=" + lightHigh);
+        assertTrue(armorHigh > 36.0 && armorHigh <= 38.5, "armored=" + armorHigh);
+        assertTrue(airHigh > 54.0 && airHigh <= 56.5, "aircraft=" + airHigh);
+    }
+
+    @Test
+    void allSuperbWarfareOrdnanceEntitiesMatchedWhileDecoysMinesAndVehiclesStayExcluded() {
+        // All 15 previously missing SBW ordnance IDs must match isBulletEntity
+        String[] sbwOrdnance = {
+                "superbwarfare:agm_65",
+                "superbwarfare:kh_39",
+                "superbwarfare:mk_82",
+                "superbwarfare:mk_84",
+                "superbwarfare:sc_250",
+                "superbwarfare:sc_50",
+                "superbwarfare:bor_57",
+                "superbwarfare:mini_bomb",
+                "superbwarfare:melon_bomb",
+                "superbwarfare:food_rain_atom_bomb",
+                "superbwarfare:smelly_boy",
+                "superbwarfare:grapeshot",
+                "superbwarfare:swarm_drone",
+                "superbwarfare:reforging_gravity_ball",
+                "superbwarfare:reforging_lightning_ball"
+        };
+        for (String id : sbwOrdnance) {
+            assertTrue(NoiseModel.isBulletEntity(id), "Expected SBW ordnance recognized: " + id);
+        }
+
+        // Decoys, placed mines, utility items, melee waves, and SBW vehicles MUST stay excluded
+        String[] sbwExcluded = {
+                "superbwarfare:flare_decoy",
+                "superbwarfare:smoke_decoy",
+                "superbwarfare:claymore",
+                "superbwarfare:blu_43",
+                "superbwarfare:tm_62",
+                "superbwarfare:ptkm_1r",
+                "superbwarfare:sea_mine",
+                "superbwarfare:c4",
+                "superbwarfare:edd",
+                "superbwarfare:medical_kit",
+                "superbwarfare:food_rain_item",
+                "superbwarfare:sword_wave",
+                "superbwarfare:mortar",
+                "superbwarfare:laser_tower",
+                "superbwarfare:sodayo_pick_up_rocket",
+                "superbwarfare:drone",
+                "superbwarfare:fpv_drone"
+        };
+        for (String id : sbwExcluded) {
+            assertFalse(NoiseModel.isBulletEntity(id), "Expected SBW non-bullet excluded: " + id);
+        }
+
+        // Heavy ordnance vs laser ordnance vs standard bullets/autocannons
+        for (String heavy : new String[]{
+                "superbwarfare:cannon_shell", "superbwarfare:mortar_shell", "superbwarfare:grapeshot",
+                "superbwarfare:agm_65", "superbwarfare:kh_39", "superbwarfare:mk_82", "superbwarfare:mk_84",
+                "superbwarfare:sc_250", "superbwarfare:sc_50", "superbwarfare:bor_57",
+                "superbwarfare:mini_bomb", "superbwarfare:melon_bomb", "superbwarfare:food_rain_atom_bomb",
+                "superbwarfare:smelly_boy", "superbwarfare:swarm_drone", "superbwarfare:medium_rocket",
+                "superbwarfare:javelin_missile"}) {
+            assertTrue(NoiseModel.isHeavyOrdnanceEntity(heavy), "Expected heavy ordnance: " + heavy);
+            assertFalse(NoiseModel.isLaserOrdnanceEntity(heavy), "Heavy ordnance must not be laser: " + heavy);
+        }
+        for (String laser : new String[]{
+                "superbwarfare:high_energy_laser", "superbwarfare:reforging_laser", "superbwarfare:laser",
+                "superbwarfare:prismatic_bolt", "superbwarfare:reforging_gravity_ball",
+                "superbwarfare:reforging_lightning_ball"}) {
+            assertTrue(NoiseModel.isLaserOrdnanceEntity(laser), "Expected laser ordnance: " + laser);
+            assertFalse(NoiseModel.isHeavyOrdnanceEntity(laser), "Laser ordnance must not be heavy: " + laser);
+        }
+        assertFalse(NoiseModel.isHeavyOrdnanceEntity("superbwarfare:small_cannon_shell"));
+        assertFalse(NoiseModel.isHeavyOrdnanceEntity("superbwarfare:projectile"));
+        assertFalse(NoiseModel.isHeavyOrdnanceEntity("superbwarfare:mortar"));
+        assertFalse(NoiseModel.isHeavyOrdnanceEntity("superbwarfare:sodayo_pick_up_rocket"));
+        assertFalse(NoiseModel.isHeavyOrdnanceEntity("minecraft:firework_rocket"));
+        assertFalse(NoiseModel.isLaserOrdnanceEntity("superbwarfare:laser_tower"));
+    }
 }

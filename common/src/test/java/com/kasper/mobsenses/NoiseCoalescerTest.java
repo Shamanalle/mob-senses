@@ -130,4 +130,28 @@ class NoiseCoalescerTest {
                 "minecraft:overworld", NoiseModel.Kind.STEP, 104.0, 64.0, 100.0, 8.0, t0 + 2300L);
         assertTrue(maskedNearExplosion < 8.0, "Rapid gunfire must not evict distant explosion cover: " + maskedNearExplosion);
     }
+
+    @Test
+    void loudVehicleEngineActsAsSoundCoverAndIsNotMaskable() {
+        NoiseCoalescer coalescer = new NoiseCoalescer();
+        long t0 = 30_000L;
+
+        // Quiet electric vehicle (< 24m) must NOT register sound cover
+        coalescer.registerSoundCover("minecraft:overworld", NoiseModel.Kind.VEHICLE, 0.0, 64.0, 0.0, 12.0, t0);
+        double unmaskedByDrone = coalescer.applySoundCover(
+                "minecraft:overworld", NoiseModel.Kind.STEP, 2.0, 64.0, 2.0, 8.0, t0 + 200L);
+        assertEquals(8.0, unmaskedByDrone, 1e-6);
+
+        // Loud tank/aircraft engine (>= 24m) masks nearby quiet footsteps
+        coalescer.registerSoundCover("minecraft:overworld", NoiseModel.Kind.VEHICLE, 0.0, 64.0, 0.0, 34.0, t0);
+        double maskedByTank = coalescer.applySoundCover(
+                "minecraft:overworld", NoiseModel.Kind.STEP, 3.0, 64.0, 3.0, 8.0, t0 + 200L);
+        assertTrue(maskedByTank < 8.0, "Loud vehicle engine (>= 24m) must mask nearby footsteps: " + maskedByTank);
+
+        // Kind.VEHICLE itself is never masked by another loud cover (e.g. explosion)
+        coalescer.registerSoundCover("minecraft:overworld", NoiseModel.Kind.EXPLOSION, 0.0, 64.0, 0.0, 48.0, t0);
+        double vehicleThroughExplosion = coalescer.applySoundCover(
+                "minecraft:overworld", NoiseModel.Kind.VEHICLE, 2.0, 64.0, 2.0, 24.0, t0 + 200L);
+        assertEquals(24.0, vehicleThroughExplosion, 1e-6);
+    }
 }

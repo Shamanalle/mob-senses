@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "Ширина кута",
   "gui.mobsenses.sight.fov_degrees.tip": "Горизонтальний кут огляду мобів у градусах за увімкненого кута огляду (60°–360°, 150° типово).",
   "gui.mobsenses.sight.back_sense_range": "Чуття ззаду",
-  "gui.mobsenses.sight.back_sense_range.tip": "Ближній радіус «шостого чуття» за спиною моба, де надто близький підхід викриває гравця (0 м = повна сліпа зона)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Ближній радіус «шостого чуття» за спиною моба, де надто близький підхід викриває гравця (0 м = повна сліпа зона).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Шум двигунів",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Базовий радіус чутності двигунів транспорту в блоках (0 = вимк.; масштабується за класом від електро до авіації).",
+  "gui.mobsenses.sight.flashlight_beam": "Промінь ліхтарика",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Спрямований промінь увімкненого ліхтарика чи налобного ліхтаря в темряві привертає мобів у прямій видимості.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Дальність променя",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Максимальна дальність виявлення спрямованим променем ліхтарика в блоках (0–48 м, 24 м типово).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Півкут променя",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Максимальний півкут конуса виявлення променем ліхтарика в градусах (5°–60°, 25° типово)."
 }

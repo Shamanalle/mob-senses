@@ -7,9 +7,10 @@ import com.kasper.mobsenses.NoiseModel;
 import com.kasper.mobsenses.Preset;
 import com.kasper.mobsenses.ServerLink;
 import com.kasper.mobsenses.ServerSettings;
-import com.kasper.mobsenses.SightModel;
 import com.kasper.mobsenses.StealthHudState;
 import com.kasper.mobsenses.server.BlockAcoustics;
+import com.kasper.mobsenses.server.PlayerLightResolver;
+import com.kasper.mobsenses.server.SbwVehicleCompat;
 import com.kasper.mobsenses.server.ServerHearing;
 import com.kasper.mobsenses.server.Worlds;
 import net.minecraft.client.Minecraft;
@@ -18,10 +19,12 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -101,12 +104,14 @@ public final class StealthHudOverlay {
             ? findNoArgMethod(MC_GET_DEBUG_OVERLAY.getReturnType(), "showDebugScreen", "method_53536", "m_294539_")
             : null;
 
-    // Client-side tracking for dedicated servers (landing & firearm impulses)
+    // Client-side tracking for dedicated servers (landing, firearm & vehicle impulses)
+    private static final long CLIENT_HORN_COOLDOWN_MS = 800L;
     private static boolean wasOnGround = true;
     private static double airborneFallDist;
     private static double lastPlayerY = Double.NaN;
     private static String lastClientGunKey = "";
     private static int lastClientAmmo = -1;
+    private static long lastClientHornMs;
 
     private StealthHudOverlay() {
     }
@@ -117,6 +122,8 @@ public final class StealthHudOverlay {
         lastPlayerY = Double.NaN;
         lastClientGunKey = "";
         lastClientAmmo = -1;
+        lastClientHornMs = 0L;
+        SbwVehicleCompat.clearClientState();
     }
 
     private static Field findBooleanField(Class<?> owner, String... names) {
@@ -271,11 +278,7 @@ public final class StealthHudOverlay {
         BlockPos pos = player.blockPosition();
         int blockLight = level.getBrightness(LightLayer.BLOCK, pos);
         int skyLight = Math.max(0, level.getBrightness(LightLayer.SKY, pos) - level.getSkyDarken());
-        String mainHandId = ServerHearing.itemId(player.getMainHandItem());
-        String offHandId = ServerHearing.itemId(player.getOffhandItem());
-        int heldLight = srv.heldLightEnabled()
-                ? Math.max(SightModel.heldItemLight(mainHandId), SightModel.heldItemLight(offHandId))
-                : 0;
+        int heldLight = PlayerLightResolver.resolve(player, srv).heldLight();
         boolean sneaking = player.isShiftKeyDown() || player.isCrouching();
         boolean sprinting = player.isSprinting();
         boolean onGround = Worlds.isOnGround(player);
@@ -301,6 +304,8 @@ public final class StealthHudOverlay {
             wasOnGround = onGround;
             airborneFallDist = onGround ? 0.0 : Math.max(airborneFallDist, readFallDistance(player, onGround));
         }
+
+        sampleVehicleNoise(player, srv, activePreset, envMult, hud, now);
 
         double voiceLevel = MobSenses.voice().clientVoiceLevel(now);
         double voiceRange = MobSenses.voice().clientVoiceRangeBlocks(now);
@@ -364,6 +369,93 @@ public final class StealthHudOverlay {
         }
         lastClientGunKey = gunKey;
         lastClientAmmo = ammo;
+    }
+
+    private static void sampleVehicleNoise(
+            LocalPlayer player,
+            ServerSettings srv,
+            Preset activePreset,
+            double envMult,
+            StealthHudState hud,
+            long now) {
+        Entity vehicle = player.getVehicle();
+        if (vehicle == null || !vehicle.isAlive()) {
+            return;
+        }
+        boolean isSbw = SbwVehicleCompat.isSbwVehicle(vehicle);
+        if (isSbw && SbwVehicleCompat.isWreck(vehicle)) {
+            return;
+        }
+        String vId = Worlds.entityTypeId(vehicle.getType());
+
+        // Continuous engine noise floor (mirrors server acoustic tiers on both singleplayer & dedicated servers)
+        if (srv.vehicleEngineRange() > 0.0) {
+            double baseEngine = 0.0;
+            if (isSbw) {
+                String vType = SbwVehicleCompat.vehicleTypeName(vehicle);
+                NoiseModel.VehicleTier tier = NoiseModel.classifyVehicleTier(vId, vType);
+                if (tier != NoiseModel.VehicleTier.SILENT) {
+                    double throttle = SbwVehicleCompat.computeSbwThrottle(vehicle, vId, vType);
+                    if (throttle > 0.0) {
+                        baseEngine = NoiseModel.vehicleEngineRange(tier, throttle, srv) * envMult;
+                    }
+                }
+            } else if (!(vehicle instanceof LivingEntity) && !NoiseModel.isSilentVanillaMount(vId)) {
+                Vec3 vel = vehicle.getDeltaMovement();
+                double velHoriz = vel != null ? Math.hypot(vel.x, vel.z) : 0.0;
+                double pdx = vehicle.getX() - vehicle.xo;
+                double pdy = vehicle.getY() - vehicle.yo;
+                double pdz = vehicle.getZ() - vehicle.zo;
+                double posHoriz = (pdx * pdx + pdy * pdy + pdz * pdz < 25.0) ? Math.hypot(pdx, pdz) : 0.0;
+                double horizSpeed = Math.max(velHoriz, posHoriz);
+                if (horizSpeed > 0.05) {
+                    double throttle = Math.max(0.35, Math.min(1.15, horizSpeed / 0.45));
+                    baseEngine = NoiseModel.vehicleEngineRange(NoiseModel.VehicleTier.LIGHT, throttle, srv) * envMult;
+                }
+            }
+            if (baseEngine > 0.0) {
+                double engineRange = NoiseModel.effectiveRange(baseEngine, activePreset, srv.hearing());
+                if (engineRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
+                    hud.onLocalNoise(engineRange, now);
+                }
+            }
+        }
+
+        // SBW vehicle horn spike (cooldown-gated)
+        if (isSbw && srv.vehicleEngineRange() > 0.0 && SbwVehicleCompat.hornWorking(vehicle)) {
+            if ((now - lastClientHornMs) >= CLIENT_HORN_COOLDOWN_MS) {
+                lastClientHornMs = now;
+                double baseHorn = NoiseModel.baseRange("mobsenses:vehicle_horn",
+                        NoiseModel.Posture.WALKING, null, vId, srv) * envMult;
+                double hornRange = NoiseModel.effectiveRange(baseHorn, activePreset, srv.hearing());
+                if (hornRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
+                    hud.onLocalNoise(hornRange, now);
+                }
+            }
+        }
+
+        // SBW vehicle weapon firing spike (works on remote dedicated servers via synced entity data)
+        if (isSbw) {
+            SbwVehicleCompat.FireKind fired = SbwVehicleCompat.pollWeaponFire(vehicle, player, true);
+            if (fired != SbwVehicleCompat.FireKind.NONE) {
+                String event;
+                if (fired == SbwVehicleCompat.FireKind.LASER) {
+                    event = "mobsenses:vehicle_laser";
+                } else if (fired == SbwVehicleCompat.FireKind.CANNON) {
+                    event = "mobsenses:vehicle_cannon";
+                } else {
+                    event = "mobsenses:gunshot";
+                }
+                String label = SbwVehicleCompat.activeWeaponLabel(vehicle, player);
+                String ctx = label.isEmpty() ? vId : (vId + " " + label);
+                double baseShot = NoiseModel.baseRange(event,
+                        NoiseModel.Posture.WALKING, null, ctx, srv) * envMult;
+                double shotRange = NoiseModel.effectiveRange(baseShot, activePreset, srv.hearing());
+                if (shotRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
+                    hud.onLocalNoise(shotRange, now);
+                }
+            }
+        }
     }
 
     private static ItemStack findClientFirearm(LocalPlayer player) {

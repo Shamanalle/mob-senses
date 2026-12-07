@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
@@ -55,6 +56,8 @@ public final class ServerHearing {
 
     private static final int SENSE_TICK_INTERVAL = 10;
     private static final long HORDE_RALLY_COOLDOWN_MS = 4000L;
+    private static final long VEHICLE_HORN_COOLDOWN_MS = 800L;
+    private static final double TURRET_SCAN_RADIUS = 64.0;
     private static final double PLAYER_ALERT_NOTIFY_RADIUS = 28.0;
     private static long serverTickCounter;
     private static final int RECENT_BULLET_RING_SIZE = 128;
@@ -67,6 +70,7 @@ public final class ServerHearing {
     private static final Map<Integer, DecoyTrack> TRACKED_DECOYS = new ConcurrentHashMap<>();
     private static final Map<Integer, Integer> LAST_HURT_STAMP = new ConcurrentHashMap<>();
     private static final Map<Integer, PursuitStamp> LEGITIMATE_PURSUIT = new ConcurrentHashMap<>();
+    private static final Map<Integer, Long> LAST_VEHICLE_HORN_MS = new ConcurrentHashMap<>();
     private static int cleanupCounter;
     private static final Method ITEM_GET_TAG;
     private static final Method ITEM_GET_COMPONENTS;
@@ -277,6 +281,8 @@ public final class ServerHearing {
         TRACKED_DECOYS.clear();
         LAST_HURT_STAMP.clear();
         LEGITIMATE_PURSUIT.clear();
+        LAST_VEHICLE_HORN_MS.clear();
+        SbwVehicleCompat.clearServerState();
     }
 
     /**
@@ -390,6 +396,9 @@ public final class ServerHearing {
                 if (!LEGITIMATE_PURSUIT.isEmpty()) {
                     LEGITIMATE_PURSUIT.entrySet().removeIf(e -> (nowCleanup - e.getValue().atMs) > 15_000L);
                 }
+                if (!LAST_VEHICLE_HORN_MS.isEmpty()) {
+                    LAST_VEHICLE_HORN_MS.entrySet().removeIf(e -> (nowCleanup - e.getValue()) > 10_000L);
+                }
                 if (LAST_HURT_STAMP.size() > 512) {
                     LAST_HURT_STAMP.clear();
                 }
@@ -446,7 +455,10 @@ public final class ServerHearing {
             detectPlayerGunshots(level, worldId, player);
         }
 
-        // 1c. Track Q-dropped decoy items until they hit ground or water
+        // 1c. Track ridden SBW/generic vehicles (engine, horn, dual-layer weapons) & nearby unmanned SBW turrets
+        tickVehicles(level, worldId, now, runSenses);
+
+        // 1d. Track Q-dropped decoy items until they hit ground or water
         tickDroppedItemDecoys(level, worldId, now);
 
         // 2. Dispatch coalesced hearing & voice events through wall occlusion
@@ -463,7 +475,7 @@ public final class ServerHearing {
         for (NoiseCoalescer.Alerted<Mob> alerted : alertedList) {
             Mob mob = alerted.mob();
             NoiseCoalescer.CoalescedNoise noise = alerted.noise();
-            double speed = TacticalTargets.isUrgentKind(noise.kind()) ? urgentSpeed : normalSpeed;
+            double speed = TacticalTargets.isUrgentEvent(noise.kind(), noise.eventId()) ? urgentSpeed : normalSpeed;
             TacticalTargets.Point3 safeGoal = TacticalTargets.resolveSafeGoal(
                     hazardWorld, safeFilter, noise.x(), noise.y(), noise.z(),
                     mob.getX(), mob.getY(), mob.getZ());
@@ -521,20 +533,31 @@ public final class ServerHearing {
     }
 
     private static double effectiveSightRangeFor(ServerLevel level, Player player, Preset preset, double baseSight) {
+        ServerSettings cfg = MobSenses.settings();
+        boolean inArmoredCabin = SbwVehicleCompat.isOpaqueArmoredSeat(player.getVehicle(), player);
+        int heldLight = PlayerLightResolver.resolve(player, cfg).heldLight();
+        return effectiveSightRangeFor(level, player, preset, baseSight, heldLight, inArmoredCabin);
+    }
+
+    private static double effectiveSightRangeFor(
+            ServerLevel level,
+            Player player,
+            Preset preset,
+            double baseSight,
+            int heldLight,
+            boolean inArmoredCabin) {
         BlockPos feetPos = player.blockPosition();
         int blockLight = level.getBrightness(LightLayer.BLOCK, feetPos);
         int skyLight = Math.max(0, level.getBrightness(LightLayer.SKY, feetPos) - level.getSkyDarken());
-        int heldLight = MobSenses.settings().heldLightEnabled()
-                ? Math.max(
-                        SightModel.heldItemLight(itemId(player.getMainHandItem())),
-                        SightModel.heldItemLight(itemId(player.getOffhandItem())))
-                : 0;
         boolean sneaking = player.isShiftKeyDown() || player.isCrouching();
         boolean sprinting = player.isSprinting();
         double effectiveSight = SightModel.effectiveSightRange(
                 baseSight, blockLight, skyLight, heldLight, sneaking, sprinting, preset);
         if (player.isInvisible() && heldLight == 0) {
             effectiveSight *= 0.15;
+        }
+        if (inArmoredCabin && MobSenses.settings().darknessStealthEnabled()) {
+            effectiveSight = Math.min(effectiveSight, 2.0);
         }
         return effectiveSight;
     }
@@ -657,13 +680,18 @@ public final class ServerHearing {
             MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_HUNTED, now);
         }
 
-        // Scent: badly wounded players leave a trail (washed off by swimming or weakened by rain)
+        // Scent: badly wounded players leave a trail (washed off by swimming, weakened by rain,
+        // and suppressed inside sealed opaque armored vehicle hulls)
+        ServerSettings cfg = MobSenses.settings();
+        boolean inArmoredCabin = SbwVehicleCompat.isOpaqueArmoredSeat(player.getVehicle(), player);
         BlockPos feetPos = player.blockPosition();
         boolean inWater = player.isInWater() || BlockAcoustics.isWaterAt(level, feetPos);
         boolean inRain = !inWater && level.isRainingAt(feetPos.above());
-        double scentRange = MobSenses.scent().recordPlayer(
-                worldId, player.getUUID(), px, py, pz,
-                player.getHealth(), player.getMaxHealth(), preset, now, inWater, inRain);
+        double scentRange = inArmoredCabin
+                ? 0.0
+                : MobSenses.scent().recordPlayer(
+                        worldId, player.getUUID(), px, py, pz,
+                        player.getHealth(), player.getMaxHealth(), preset, now, inWater, inRain);
         List<ScentModel.Crumb> playerCrumbs = MobSenses.scent().activePlayerCrumbs(worldId, player.getUUID(), now);
         if (scentRange > 0.0 || !playerCrumbs.isEmpty()) {
             double boxPad = scentRange > 0.0 ? scentRange : MobSenses.settings().scentMaxRange();
@@ -722,14 +750,16 @@ public final class ServerHearing {
             }
         }
 
-        // Sight & Light: holding a torch/lantern increases detection range; darkness + sneaking hides
-        double sightMult = MobSenses.settings().sight();
-        double configuredSightRange = MobSenses.settings().sightRange();
+        // Sight & Light: holding a torch/lantern/flashlight increases detection range; darkness + sneaking hides
+        double sightMult = cfg.sight();
+        double configuredSightRange = cfg.sightRange();
         if (!(sightMult > 0.0) || !(configuredSightRange > 0.0)) {
             return;
         }
+        PlayerLightResolver.ActiveLight light = PlayerLightResolver.resolve(player, cfg);
         double baseSight = configuredSightRange * sightMult;
-        double effectiveSight = effectiveSightRangeFor(level, player, preset, baseSight);
+        double effectiveSight = effectiveSightRangeFor(
+                level, player, preset, baseSight, light.heldLight(), inArmoredCabin);
 
         if (effectiveSight > Math.min(SightModel.DEFAULT_SIGHT_RANGE, configuredSightRange)) {
             AABB sightBox = new AABB(
@@ -747,13 +777,13 @@ public final class ServerHearing {
                 }
                 if (!SightModel.isWithinFov(
                         mob.getX(), mob.getEyeY(), mob.getZ(), mob.getYHeadRot(),
-                        px, player.getEyeY(), pz, MobSenses.settings())) {
+                        px, player.getEyeY(), pz, cfg)) {
                     continue;
                 }
-                boolean lineOfSight = BlockAcoustics.traceSingleRay(
+                boolean lineOfSight = BlockAcoustics.hasLightLineOfSight(
                         level,
                         new Vec3(mob.getX(), mob.getEyeY(), mob.getZ()),
-                        new Vec3(px, player.getEyeY(), pz)) <= 0.1;
+                        new Vec3(px, player.getEyeY(), pz));
                 if (!lineOfSight) {
                     continue;
                 }
@@ -772,6 +802,130 @@ public final class ServerHearing {
                     if (++spotted >= 6) {
                         break;
                     }
+                }
+            }
+        }
+
+        // Directional flashlight / headlamp beam detection (darkness-contrast gated, glass-safe LOS, no X-ray)
+        if (cfg.heldLightEnabled() && cfg.flashlightBeamEnabled() && light.hasBeam() && !inArmoredCabin) {
+            tickPlayerFlashlightBeam(
+                    level, player, preset, cfg, light, sightMult,
+                    investigateSpeed, hazardWorld, safeFilter, now);
+        }
+    }
+
+    private static void tickPlayerFlashlightBeam(
+            ServerLevel level,
+            Player player,
+            Preset preset,
+            ServerSettings cfg,
+            PlayerLightResolver.ActiveLight light,
+            double sightMult,
+            double investigateSpeed,
+            TacticalTargets.HazardWorld hazardWorld,
+            boolean safeFilter,
+            long now) {
+        double maxRange = Math.min(40.0,
+                Math.min(light.beamRange(), cfg.flashlightBeamRange()) * preset.sight() * sightMult);
+        double halfAngle = Math.min(light.beamHalfAngleDeg(), cfg.flashlightBeamAngle());
+        if (!(maxRange >= 2.0) || !(halfAngle > 0.0)) {
+            return;
+        }
+        Vec3 look = player.getLookAngle();
+        double dirLen = look != null ? look.length() : 0.0;
+        if (!(dirLen > 1.0e-6)) {
+            return;
+        }
+        double dx = look.x / dirLen;
+        double dy = look.y / dirLen;
+        double dz = look.z / dirLen;
+
+        double px = player.getX();
+        double py = player.getY();
+        double pz = player.getZ();
+        double ox = px;
+        double oy = player.getEyeY();
+        double oz = pz;
+        Vec3 origin = new Vec3(ox, oy, oz);
+
+        double halfRange = maxRange * 0.5;
+        double midX = ox + dx * halfRange;
+        double midY = oy + dy * halfRange;
+        double midZ = oz + dz * halfRange;
+        double boxXZ = halfRange + 2.0;
+        double boxY = Math.max(10.0, Math.abs(dy) * halfRange + 4.0);
+        AABB beamBox = new AABB(
+                midX - boxXZ, midY - boxY, midZ - boxXZ,
+                midX + boxXZ, midY + boxY, midZ + boxXZ);
+        List<Mob> beamCandidates = level.getEntitiesOfClass(Mob.class, beamBox,
+                m -> isListener(m) && m.getTarget() == null);
+        int reactedCount = 0;
+        for (Mob mob : beamCandidates) {
+            double mx = mob.getX();
+            double my = mob.getEyeY();
+            double mz = mob.getZ();
+            if (!SightModel.isInLightBeam(ox, oy, oz, dx, dy, dz, mx, my, mz, maxRange, halfAngle)) {
+                continue;
+            }
+            BlockPos mobPos = mob.blockPosition();
+            int mobBlockLight = level.getBrightness(LightLayer.BLOCK, mobPos);
+            int mobSkyLight = Math.max(0, level.getBrightness(LightLayer.SKY, mobPos) - level.getSkyDarken());
+            int mobAmbient = Math.max(mobBlockLight, mobSkyLight);
+            double contrast = SightModel.beamContrastFactor(mobAmbient);
+            if (!(contrast > 0.0)) {
+                continue;
+            }
+            double vx = mx - ox;
+            double vy = my - oy;
+            double vz = mz - oz;
+            double distSq = vx * vx + vy * vy + vz * vz;
+            double effectiveBeamRange = maxRange * contrast;
+            if (distSq > effectiveBeamRange * effectiveBeamRange) {
+                continue;
+            }
+            if (!BlockAcoustics.hasLightLineOfSight(level, origin, new Vec3(mx, my, mz))) {
+                continue;
+            }
+
+            boolean facingPlayer = SightModel.isWithinFov(
+                    mx, my, mz, mob.getYHeadRot(),
+                    ox, oy, oz, cfg);
+            boolean closeGlare = distSq <= 64.0;
+            boolean reacted = false;
+            if (facingPlayer || closeGlare) {
+                TacticalTargets.Point3 safeSpot = TacticalTargets.resolveSafeGoal(
+                        hazardWorld, safeFilter, px, py, pz, mob.getX(), mob.getY(), mob.getZ());
+                if (safeSpot != null && InvestigateGoal.alert(
+                        mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed)) {
+                    MobSenses.alerted().record(now);
+                    MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
+                    rallyHordeAround(level, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                            investigateSpeed, true, now, hazardWorld, safeFilter);
+                    reacted = true;
+                }
+            } else if (InvestigateGoal.makeSuspicious(mob, px, py, pz)) {
+                MobSenses.alerted().record(now);
+                MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SUSPICIOUS, now);
+                reacted = true;
+            } else {
+                TacticalTargets.Point3 safeSpot = TacticalTargets.resolveSafeGoal(
+                        hazardWorld, safeFilter, px, py, pz, mob.getX(), mob.getY(), mob.getZ());
+                if (safeSpot != null && InvestigateGoal.alert(
+                        mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed)) {
+                    MobSenses.alerted().record(now);
+                    MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
+                    rallyHordeAround(level, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                            investigateSpeed, true, now, hazardWorld, safeFilter);
+                    reacted = true;
+                }
+            }
+
+            if (reacted) {
+                if (MobSenses.debug()) {
+                    ParticleSender.sendSightTrace(level, ox, oy, oz, mx, my, mz);
+                }
+                if (++reactedCount >= 6) {
+                    break;
                 }
             }
         }
@@ -983,12 +1137,19 @@ public final class ServerHearing {
      * {@code addFreshEntity} without emitting a vanilla {@code GameEvent.PROJECTILE_SHOOT}.
      */
     private static void detectPlayerGunshots(ServerLevel level, String worldId, Player player) {
+        Entity vehicle = player.getVehicle();
+        if (SbwVehicleCompat.isOpaqueArmoredSeat(vehicle, player)) {
+            LAST_FIREARM_KEY.remove(player.getUUID());
+            LAST_FIREARM_AMMO.remove(player.getUUID());
+            return;
+        }
         ItemStack firearm = findHeldFirearm(player);
         if (firearm == null) {
             LAST_FIREARM_KEY.remove(player.getUUID());
             LAST_FIREARM_AMMO.remove(player.getUUID());
             return;
         }
+        boolean ridingSbw = SbwVehicleCompat.isSbwVehicle(vehicle);
         String fId = itemId(firearm);
         String tag = itemTagSummary(firearm);
         String gunKey = fId + "|" + extractGunId(tag);
@@ -1009,7 +1170,11 @@ public final class ServerHearing {
             if (e == null || e == player || e.tickCount > 2) {
                 return false;
             }
-            if (!NoiseModel.isBulletEntity(Worlds.entityTypeId(e.getType()))) {
+            String eTypeId = Worlds.entityTypeId(e.getType());
+            if (!NoiseModel.isBulletEntity(eTypeId)) {
+                return false;
+            }
+            if (ridingSbw && (NoiseModel.isHeavyOrdnanceEntity(eTypeId) || NoiseModel.isLaserOrdnanceEntity(eTypeId))) {
                 return false;
             }
             if (e instanceof Projectile proj) {
@@ -1075,6 +1240,241 @@ public final class ServerHearing {
                 }
             }
         }
+    }
+
+    /**
+     * Tracks ridden Superb Warfare and generic motorized vehicles (engine noise, vehicle horns,
+     * dual-layer weapon firing) plus nearby unmanned SBW autonomous turrets and artillery pieces.
+     */
+    private static void tickVehicles(ServerLevel level, String worldId, long now, boolean runSenses) {
+        List<ServerPlayer> players = level.players();
+        if (players.isEmpty()) {
+            return;
+        }
+        ServerSettings cfg = MobSenses.settings();
+        double envMult = cfg.weatherMultiplier(level.isRaining(), level.isThundering());
+        boolean engineEnabled = cfg.vehicleEngineRange() > 0.0;
+
+        Set<Integer> engineProcessed = new HashSet<>();
+        Set<Integer> hornProcessed = new HashSet<>();
+        Set<Integer> handledVehicles = new HashSet<>();
+
+        // Part A: Ridden vehicles (SBW & generic modded/minecart vehicles)
+        for (ServerPlayer player : players) {
+            if (!player.isAlive() || player.isSpectator()
+                    || (isCreativePlayer(player) && !MobSenses.debug())
+                    || BypassPermission.hasBypass(player)) {
+                continue;
+            }
+            Entity vehicle = player.getVehicle();
+            if (vehicle == null || !vehicle.isAlive()) {
+                continue;
+            }
+            int vehicleId = vehicle.getId();
+            handledVehicles.add(vehicleId);
+
+            boolean isSbw = SbwVehicleCompat.isSbwVehicle(vehicle);
+            if (isSbw && SbwVehicleCompat.isWreck(vehicle)) {
+                continue;
+            }
+            String vId = Worlds.entityTypeId(vehicle.getType());
+            double vx = vehicle.getX();
+            double vy = vehicle.getY() + vehicle.getBbHeight() * 0.5;
+            double vz = vehicle.getZ();
+
+            // Engine noise (every 10 ticks, deduplicated across multi-passenger vehicles)
+            if (runSenses && engineEnabled && engineProcessed.add(vehicleId)) {
+                if (isSbw) {
+                    String vType = SbwVehicleCompat.vehicleTypeName(vehicle);
+                    NoiseModel.VehicleTier tier = NoiseModel.classifyVehicleTier(vId, vType);
+                    if (tier != NoiseModel.VehicleTier.SILENT) {
+                        double throttle = SbwVehicleCompat.computeSbwThrottle(vehicle, vId, vType);
+                        if (throttle > 0.0) {
+                            double engineMult = envMult * NoiseModel.vehicleEngineMultiplier(tier, throttle);
+                            MobSenses.gameEvent(
+                                    "mobsenses:vehicle_engine", worldId, vx, vy, vz,
+                                    NoiseModel.Posture.WALKING, null, vId, true, engineMult, player.getUUID());
+                        }
+                    }
+                } else if (!(vehicle instanceof LivingEntity) && !NoiseModel.isSilentVanillaMount(vId)) {
+                    double horizSpeed = horizontalEntitySpeed(vehicle);
+                    if (horizSpeed > 0.05) {
+                        double throttle = Math.max(0.35, Math.min(1.15, horizSpeed / 0.45));
+                        double engineMult = envMult * NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.LIGHT, throttle);
+                        MobSenses.gameEvent(
+                                "mobsenses:vehicle_engine", worldId, vx, vy, vz,
+                                NoiseModel.Posture.WALKING, null, vId, true, engineMult, player.getUUID());
+                    }
+                }
+            }
+
+            // Vehicle horn (~800ms cooldown per vehicle)
+            if (isSbw && engineEnabled && hornProcessed.add(vehicleId) && SbwVehicleCompat.hornWorking(vehicle)) {
+                Long prevHorn = LAST_VEHICLE_HORN_MS.get(vehicleId);
+                if (prevHorn == null || (now - prevHorn) >= VEHICLE_HORN_COOLDOWN_MS) {
+                    LAST_VEHICLE_HORN_MS.put(vehicleId, now);
+                    MobSenses.gameEvent(
+                            "mobsenses:vehicle_horn", worldId, vx, vy, vz,
+                            NoiseModel.Posture.WALKING, null, vId, true, envMult, player.getUUID());
+                }
+            }
+
+            // Layer A: SBW vehicle firing-state reflection (catches @ray lasers, supersonic shells, creative ammo)
+            if (isSbw) {
+                SbwVehicleCompat.FireKind fired = SbwVehicleCompat.pollWeaponFire(vehicle, player, false);
+                if (fired != SbwVehicleCompat.FireKind.NONE) {
+                    String label = SbwVehicleCompat.activeWeaponLabel(vehicle, player);
+                    String ctx = label.isEmpty() ? vId : (vId + " " + label);
+                    emitVehicleFire(fired, worldId, vx, vy, vz, ctx, true, envMult, player.getUUID());
+                }
+            }
+
+            // Layer B: Expanded projectile scan around ridden vehicle (independent of held firearms)
+            scanVehicleProjectiles(level, worldId, vehicle, player, vId, isSbw, vx, vy, vz, 48.0, 36.0, envMult);
+        }
+
+        // Part B: Unmanned SBW autonomous turrets & artillery within 64 blocks of players
+        for (ServerPlayer player : players) {
+            if (!player.isAlive() || player.isSpectator()) {
+                continue;
+            }
+            double px = player.getX();
+            double py = player.getY();
+            double pz = player.getZ();
+            AABB turretBox = new AABB(
+                    px - TURRET_SCAN_RADIUS, py - 32.0, pz - TURRET_SCAN_RADIUS,
+                    px + TURRET_SCAN_RADIUS, py + 32.0, pz + TURRET_SCAN_RADIUS);
+            List<Entity> turrets = level.getEntitiesOfClass(Entity.class, turretBox, e ->
+                    e != null && e.isAlive()
+                            && !handledVehicles.contains(e.getId())
+                            && SbwVehicleCompat.isAutoAimableOrArtillery(e)
+                            && !SbwVehicleCompat.isWreck(e));
+            for (Entity turret : turrets) {
+                if (!handledVehicles.add(turret.getId())) {
+                    continue;
+                }
+                String tId = Worlds.entityTypeId(turret.getType());
+                double tx = turret.getX();
+                double ty = turret.getY() + turret.getBbHeight() * 0.5;
+                double tz = turret.getZ();
+
+                SbwVehicleCompat.FireKind fired = SbwVehicleCompat.pollWeaponFire(turret, null, false);
+                if (fired != SbwVehicleCompat.FireKind.NONE) {
+                    String label = SbwVehicleCompat.activeWeaponLabel(turret, null);
+                    String ctx = label.isEmpty() ? tId : (tId + " " + label);
+                    emitVehicleFire(fired, worldId, tx, ty, tz, ctx, false, envMult, null);
+                }
+
+                scanVehicleProjectiles(level, worldId, turret, null, tId, true, tx, ty, tz, 36.0, 32.0, envMult);
+            }
+        }
+    }
+
+    private static void scanVehicleProjectiles(
+            ServerLevel level,
+            String worldId,
+            Entity vehicle,
+            Player gunnerOrNull,
+            String vehicleId,
+            boolean isSbw,
+            double vx, double vy, double vz,
+            double inflateXZ, double inflateY,
+            double envMult) {
+        double ownerlessR = Math.max(6.0, Math.max(vehicle.getBbWidth(), vehicle.getBbHeight()) * 0.75 + 4.0);
+        double ownerlessRSq = ownerlessR * ownerlessR;
+        double unmannedOwnerlessR = Math.max(ownerlessR, 14.0);
+        double unmannedOwnerlessRSq = unmannedOwnerlessR * unmannedOwnerlessR;
+        Entity turretOwner = (gunnerOrNull == null && isSbw) ? SbwVehicleCompat.ownerEntity(vehicle) : null;
+        UUID turretOwnerUuid = (gunnerOrNull == null && isSbw) ? SbwVehicleCompat.ownerUuid(vehicle) : null;
+        AABB scanBox = vehicle.getBoundingBox().inflate(inflateXZ, inflateY, inflateXZ);
+        List<Entity> bullets = level.getEntitiesOfClass(Entity.class, scanBox, e -> {
+            if (e == null || e == vehicle || e == gunnerOrNull || e.tickCount > 2) {
+                return false;
+            }
+            if (!NoiseModel.isBulletEntity(Worlds.entityTypeId(e.getType()))) {
+                return false;
+            }
+            if (e instanceof Projectile) {
+                Entity owner = projectileOwner((Projectile) e);
+                if (gunnerOrNull != null) {
+                    if (owner == gunnerOrNull || owner == vehicle) {
+                        return true;
+                    }
+                    return owner == null && e.distanceToSqr(vehicle) <= ownerlessRSq;
+                }
+                if (owner == vehicle) {
+                    return true;
+                }
+                if (owner != null && (owner == turretOwner
+                        || (turretOwnerUuid != null && turretOwnerUuid.equals(owner.getUUID())))) {
+                    return true;
+                }
+                if (owner == null) {
+                    double rSq = e.tickCount <= 1 ? unmannedOwnerlessRSq : ownerlessRSq;
+                    return e.distanceToSqr(vehicle) <= rSq;
+                }
+                return false;
+            }
+            double rSq = (gunnerOrNull == null && e.tickCount <= 1) ? unmannedOwnerlessRSq : ownerlessRSq;
+            return e.distanceToSqr(vehicle) <= rSq;
+        });
+        if (bullets.isEmpty()) {
+            return;
+        }
+        String weaponLabel = isSbw ? SbwVehicleCompat.activeWeaponLabel(vehicle, gunnerOrNull) : "";
+        UUID gunnerId = gunnerOrNull != null ? gunnerOrNull.getUUID() : null;
+        boolean playerInvolved = gunnerOrNull != null;
+        for (Entity bullet : bullets) {
+            if (!markBulletSeen(bullet.getId())) {
+                continue;
+            }
+            String bTypeId = Worlds.entityTypeId(bullet.getType());
+            String event;
+            if (NoiseModel.isLaserOrdnanceEntity(bTypeId)) {
+                event = "mobsenses:vehicle_laser";
+            } else if (NoiseModel.isHeavyOrdnanceEntity(bTypeId)) {
+                event = "mobsenses:vehicle_cannon";
+            } else {
+                event = "mobsenses:gunshot";
+            }
+            String ctx = weaponLabel.isEmpty()
+                    ? (vehicleId + " " + bTypeId)
+                    : (vehicleId + " " + weaponLabel + " " + bTypeId);
+            MobSenses.gameEvent(
+                    event, worldId, vx, vy, vz,
+                    NoiseModel.Posture.WALKING, null, ctx, playerInvolved, envMult, gunnerId);
+        }
+    }
+
+    private static void emitVehicleFire(
+            SbwVehicleCompat.FireKind kind,
+            String worldId,
+            double x, double y, double z,
+            String contextId,
+            boolean playerInvolved,
+            double envMult,
+            UUID sourcePlayerId) {
+        String event;
+        if (kind == SbwVehicleCompat.FireKind.LASER) {
+            event = "mobsenses:vehicle_laser";
+        } else if (kind == SbwVehicleCompat.FireKind.CANNON) {
+            event = "mobsenses:vehicle_cannon";
+        } else {
+            event = "mobsenses:gunshot";
+        }
+        MobSenses.gameEvent(
+                event, worldId, x, y, z,
+                NoiseModel.Posture.WALKING, null, contextId, playerInvolved, envMult, sourcePlayerId);
+    }
+
+    private static double horizontalEntitySpeed(Entity entity) {
+        Vec3 vel = entity.getDeltaMovement();
+        double velHoriz = vel != null ? Math.hypot(vel.x, vel.z) : 0.0;
+        double dx = entity.getX() - entity.xo;
+        double dy = entity.getY() - entity.yo;
+        double dz = entity.getZ() - entity.zo;
+        double posHoriz = (dx * dx + dy * dy + dz * dz < 25.0) ? Math.hypot(dx, dz) : 0.0;
+        return Math.max(velHoriz, posHoriz);
     }
 
     public static String extractGunId(String tag) {

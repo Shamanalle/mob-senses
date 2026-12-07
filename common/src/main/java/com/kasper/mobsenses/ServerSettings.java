@@ -45,6 +45,10 @@ public final class ServerSettings {
     public static final boolean DEFAULT_SIGHT_FOV_ENABLED = false;
     public static final double DEFAULT_SIGHT_FOV_DEGREES = 150.0;
     public static final double DEFAULT_SIGHT_BACK_SENSE_RANGE = 2.0;
+    public static final boolean DEFAULT_FLASHLIGHT_BEAM_ENABLED = true;
+    public static final double DEFAULT_FLASHLIGHT_BEAM_RANGE = 24.0;
+    public static final double DEFAULT_FLASHLIGHT_BEAM_ANGLE = 25.0;
+    public static final double DEFAULT_VEHICLE_ENGINE_RANGE = 24.0;
 
     private static final List<String> OPTION_KEYS = Jv.listOf(
             "preset", "hearing", "sight", "wall_muffling", "through_wall_hearing", "surface_sound_scaling",
@@ -52,11 +56,12 @@ public final class ServerSettings {
             "step_range", "sneak_step_multiplier", "sprint_step_multiplier",
             "block_break_range", "block_place_range", "door_range", "container_range",
             "combat_range", "projectile_range", "explosion_range", "bell_range",
-            "note_block_range", "eat_range",
+            "note_block_range", "eat_range", "vehicle_engine_range",
             "rain_muffling", "thunder_muffling", "feather_falling_muffling",
             "voice", "voice_range", "voice_whisper_multiplier",
             "sight_range", "sight_fov_enabled", "sight_fov_degrees", "sight_back_sense_range",
             "held_light_enabled", "held_light_bonus",
+            "flashlight_beam_enabled", "flashlight_beam_range", "flashlight_beam_angle",
             "darkness_stealth_enabled", "darkness_min_visibility",
             "sneak_sight_multiplier", "sprint_sight_multiplier",
             "scent_enabled", "scent_health_threshold", "scent_range", "scent_max_range",
@@ -102,6 +107,7 @@ public final class ServerSettings {
     private volatile double bellRange = 40.0;
     private volatile double noteBlockRange = 28.0;
     private volatile double eatRange = 8.0;
+    private volatile double vehicleEngineRange = DEFAULT_VEHICLE_ENGINE_RANGE;
 
     // 4. Weather & Stealth Gear Modifiers
     private volatile double rainMuffling = 0.25;
@@ -120,6 +126,9 @@ public final class ServerSettings {
     private volatile double sightBackSenseRange = DEFAULT_SIGHT_BACK_SENSE_RANGE;
     private volatile boolean heldLightEnabled = true;
     private volatile double heldLightBonus = 0.50;
+    private volatile boolean flashlightBeamEnabled = DEFAULT_FLASHLIGHT_BEAM_ENABLED;
+    private volatile double flashlightBeamRange = DEFAULT_FLASHLIGHT_BEAM_RANGE;
+    private volatile double flashlightBeamAngle = DEFAULT_FLASHLIGHT_BEAM_ANGLE;
     private volatile boolean darknessStealthEnabled = true;
     private volatile double darknessMinVisibility = 0.20;
     private volatile double sneakSightMultiplier = 0.60;
@@ -215,6 +224,20 @@ public final class ServerSettings {
             case "sixth_sense_range":
             case "blind_spot_proximity":
                 return "sight_back_sense_range";
+            case "flashlight_beam":
+            case "beam_enabled":
+                return "flashlight_beam_enabled";
+            case "beam_range":
+            case "flashlight_range":
+                return "flashlight_beam_range";
+            case "beam_angle":
+            case "flashlight_angle":
+            case "flashlight_cone":
+                return "flashlight_beam_angle";
+            case "vehicle_range":
+            case "engine_range":
+            case "vehicles_range":
+                return "vehicle_engine_range";
             default:
                 return key;
         }
@@ -341,15 +364,14 @@ public final class ServerSettings {
     }
 
     /**
-     * Resolves the base gunshot range for a specific weapon ID or sound ID (e.g. {@code tacz:ai_awp}),
-     * checking {@code gun.<pattern>.range} / {@code gun.<pattern>.silenced_range} overrides first and
-     * falling back to {@link #gunshotRange()} or {@link #gunshotSilencedRange()}.
+     * Resolves an explicit {@code gun.<pattern>.range} or {@code gun.<pattern>.silenced_range}
+     * override matching {@code weaponOrSoundId}, or returns {@code null} when no per-weapon override
+     * matches.
      */
-    public double gunRangeFor(String weaponOrSoundId, boolean silenced) {
+    public Double findGunRangeOverride(String weaponOrSoundId, boolean silenced) {
         Map<String, Double> overrides = silenced ? gunSilencedRanges : gunRanges;
-        double fallback = silenced ? gunshotSilencedRange : gunshotRange;
         if (overrides.isEmpty() || weaponOrSoundId == null || Jv.isBlank(weaponOrSoundId)) {
-            return fallback;
+            return null;
         }
         String norm = weaponOrSoundId.trim().toLowerCase(Locale.ROOT);
         Double exact = overrides.get(norm);
@@ -367,7 +389,20 @@ public final class ServerSettings {
                 }
             }
         }
-        return bestVal != null ? bestVal : fallback;
+        return bestVal;
+    }
+
+    /**
+     * Resolves the base gunshot range for a specific weapon ID or sound ID (e.g. {@code tacz:ai_awp}),
+     * checking {@code gun.<pattern>.range} / {@code gun.<pattern>.silenced_range} overrides first and
+     * falling back to {@link #gunshotRange()} or {@link #gunshotSilencedRange()}.
+     */
+    public double gunRangeFor(String weaponOrSoundId, boolean silenced) {
+        Double override = findGunRangeOverride(weaponOrSoundId, silenced);
+        if (override != null) {
+            return override.doubleValue();
+        }
+        return silenced ? gunshotSilencedRange : gunshotRange;
     }
 
     public double stepRange() {
@@ -420,6 +455,10 @@ public final class ServerSettings {
 
     public double eatRange() {
         return eatRange;
+    }
+
+    public double vehicleEngineRange() {
+        return vehicleEngineRange;
     }
 
     public double rainMuffling() {
@@ -483,6 +522,18 @@ public final class ServerSettings {
 
     public double heldLightBonus() {
         return heldLightBonus;
+    }
+
+    public boolean flashlightBeamEnabled() {
+        return flashlightBeamEnabled;
+    }
+
+    public double flashlightBeamRange() {
+        return flashlightBeamRange;
+    }
+
+    public double flashlightBeamAngle() {
+        return flashlightBeamAngle;
     }
 
     public boolean darknessStealthEnabled() {
@@ -815,6 +866,10 @@ public final class ServerSettings {
         this.eatRange = checkRange("eat_range", eatRange);
     }
 
+    public void setVehicleEngineRange(double vehicleEngineRange) {
+        this.vehicleEngineRange = checkBounded("vehicle_engine_range", vehicleEngineRange, 0.0, 128.0);
+    }
+
     public void setRainMuffling(double rainMuffling) {
         this.rainMuffling = checkBounded("rain_muffling", rainMuffling, 0.0, 1.0);
     }
@@ -861,6 +916,18 @@ public final class ServerSettings {
 
     public void setHeldLightBonus(double heldLightBonus) {
         this.heldLightBonus = checkBounded("held_light_bonus", heldLightBonus, 0.0, 2.0);
+    }
+
+    public void setFlashlightBeamEnabled(boolean flashlightBeamEnabled) {
+        this.flashlightBeamEnabled = flashlightBeamEnabled;
+    }
+
+    public void setFlashlightBeamRange(double flashlightBeamRange) {
+        this.flashlightBeamRange = checkBounded("flashlight_beam_range", flashlightBeamRange, 0.0, 48.0);
+    }
+
+    public void setFlashlightBeamAngle(double flashlightBeamAngle) {
+        this.flashlightBeamAngle = checkBounded("flashlight_beam_angle", flashlightBeamAngle, 5.0, 60.0);
     }
 
     public void setDarknessStealthEnabled(boolean darknessStealthEnabled) {
@@ -1070,6 +1137,8 @@ public final class ServerSettings {
                 return format(noteBlockRange);
             case "eat_range":
                 return format(eatRange);
+            case "vehicle_engine_range":
+                return format(vehicleEngineRange);
             case "rain_muffling":
                 return format(rainMuffling);
             case "thunder_muffling":
@@ -1094,6 +1163,12 @@ public final class ServerSettings {
                 return String.valueOf(heldLightEnabled);
             case "held_light_bonus":
                 return format(heldLightBonus);
+            case "flashlight_beam_enabled":
+                return String.valueOf(flashlightBeamEnabled);
+            case "flashlight_beam_range":
+                return format(flashlightBeamRange);
+            case "flashlight_beam_angle":
+                return format(flashlightBeamAngle);
             case "darkness_stealth_enabled":
                 return String.valueOf(darknessStealthEnabled);
             case "darkness_min_visibility":
@@ -1185,7 +1260,10 @@ public final class ServerSettings {
                 return Jv.listOf("step_range", "sneak_step_multiplier", "sprint_step_multiplier",
                         "block_break_range", "block_place_range", "door_range", "container_range",
                         "combat_range", "projectile_range", "explosion_range", "bell_range",
-                        "note_block_range", "eat_range");
+                        "note_block_range", "eat_range", "vehicle_engine_range");
+            case "vehicles":
+            case "vehicle":
+                return Jv.listOf("vehicle_engine_range");
             case "stealth":
             case "weather":
                 return Jv.listOf("rain_muffling", "thunder_muffling", "feather_falling_muffling",
@@ -1197,8 +1275,14 @@ public final class ServerSettings {
             case "light":
                 return Jv.listOf("sight_range", "sight_fov_enabled", "sight_fov_degrees", "sight_back_sense_range",
                         "held_light_enabled", "held_light_bonus",
+                        "flashlight_beam_enabled", "flashlight_beam_range", "flashlight_beam_angle",
                         "darkness_stealth_enabled", "darkness_min_visibility",
                         "sneak_sight_multiplier", "sprint_sight_multiplier");
+            case "flashlight":
+            case "flashlights":
+            case "beam":
+                return Jv.listOf("held_light_enabled", "held_light_bonus",
+                        "flashlight_beam_enabled", "flashlight_beam_range", "flashlight_beam_angle");
             case "fov":
                 return Jv.listOf("sight_fov_enabled", "sight_fov_degrees", "sight_back_sense_range");
             case "scent":
@@ -1331,6 +1415,9 @@ public final class ServerSettings {
             case "eat_range":
                 eatRange = 8.0;
                 return true;
+            case "vehicle_engine_range":
+                vehicleEngineRange = DEFAULT_VEHICLE_ENGINE_RANGE;
+                return true;
             case "rain_muffling":
                 rainMuffling = 0.25;
                 return true;
@@ -1366,6 +1453,15 @@ public final class ServerSettings {
                 return true;
             case "held_light_bonus":
                 heldLightBonus = 0.50;
+                return true;
+            case "flashlight_beam_enabled":
+                flashlightBeamEnabled = DEFAULT_FLASHLIGHT_BEAM_ENABLED;
+                return true;
+            case "flashlight_beam_range":
+                flashlightBeamRange = DEFAULT_FLASHLIGHT_BEAM_RANGE;
+                return true;
+            case "flashlight_beam_angle":
+                flashlightBeamAngle = DEFAULT_FLASHLIGHT_BEAM_ANGLE;
                 return true;
             case "darkness_stealth_enabled":
                 darknessStealthEnabled = true;
@@ -1579,6 +1675,9 @@ public final class ServerSettings {
                 case "eat_range":
                     setEatRange(parseDouble(val));
                     return true;
+                case "vehicle_engine_range":
+                    setVehicleEngineRange(parseDouble(val));
+                    return true;
                 case "rain_muffling":
                     setRainMuffling(parseDouble(val));
                     return true;
@@ -1614,6 +1713,15 @@ public final class ServerSettings {
                     return true;
                 case "held_light_bonus":
                     setHeldLightBonus(parseDouble(val));
+                    return true;
+                case "flashlight_beam_enabled":
+                    setFlashlightBeamEnabled(parseStrictBool(val));
+                    return true;
+                case "flashlight_beam_range":
+                    setFlashlightBeamRange(parseDouble(val));
+                    return true;
+                case "flashlight_beam_angle":
+                    setFlashlightBeamAngle(parseDouble(val));
                     return true;
                 case "darkness_stealth_enabled":
                     setDarknessStealthEnabled(parseStrictBool(val));
@@ -1789,7 +1897,11 @@ public final class ServerSettings {
                     || !text.contains("ignore_bosses=")
                     || !text.contains("sight_fov_enabled=")
                     || !text.contains("sight_fov_degrees=")
-                    || !text.contains("sight_back_sense_range=")) {
+                    || !text.contains("sight_back_sense_range=")
+                    || !text.contains("vehicle_engine_range=")
+                    || !text.contains("flashlight_beam_enabled=")
+                    || !text.contains("flashlight_beam_range=")
+                    || !text.contains("flashlight_beam_angle=")) {
                 save();
             }
         } catch (IOException | RuntimeException e) {
@@ -1908,6 +2020,8 @@ public final class ServerSettings {
         bellRange = boundedNumber(p, "bell_range", MIN_RANGE, MAX_RANGE, 40.0);
         noteBlockRange = boundedNumber(p, "note_block_range", MIN_RANGE, MAX_RANGE, 28.0);
         eatRange = boundedNumber(p, "eat_range", MIN_RANGE, MAX_RANGE, 8.0);
+        vehicleEngineRange = boundedNumberWithAlias(
+                p, "vehicle_engine_range", "vehicle_range", 0.0, 128.0, DEFAULT_VEHICLE_ENGINE_RANGE);
 
         rainMuffling = boundedNumber(p, "rain_muffling", 0.0, 1.0, 0.25);
         thunderMuffling = boundedNumber(p, "thunder_muffling", 0.0, 1.0, 0.45);
@@ -1925,6 +2039,12 @@ public final class ServerSettings {
                 p, "sight_back_sense_range", "back_sense_range", 0.0, 16.0, DEFAULT_SIGHT_BACK_SENSE_RANGE);
         heldLightEnabled = bool(p, "held_light_enabled", true);
         heldLightBonus = boundedNumberWithAlias(p, "held_light_bonus", "torchlight_penalty", 0.0, 2.0, 0.50);
+        flashlightBeamEnabled = boolWithAlias(
+                p, "flashlight_beam_enabled", "flashlight_beam", DEFAULT_FLASHLIGHT_BEAM_ENABLED);
+        flashlightBeamRange = boundedNumberWithAlias(
+                p, "flashlight_beam_range", "beam_range", 0.0, 48.0, DEFAULT_FLASHLIGHT_BEAM_RANGE);
+        flashlightBeamAngle = boundedNumberWithAlias(
+                p, "flashlight_beam_angle", "beam_angle", 5.0, 60.0, DEFAULT_FLASHLIGHT_BEAM_ANGLE);
         darknessStealthEnabled = boolWithAlias(p, "darkness_stealth_enabled", "darkness_stealth", true);
         darknessMinVisibility = boundedNumberWithAlias(p, "darkness_min_visibility", "min_darkness_visibility", 0.05, 1.0, 0.20);
         sneakSightMultiplier = boundedNumber(p, "sneak_sight_multiplier", 0.1, 1.5, 0.60);
@@ -2167,6 +2287,10 @@ public final class ServerSettings {
         lines.add("note_block_range=" + format(noteBlockRange));
         lines.add("eat_range=" + format(eatRange));
         lines.add("");
+        lines.add("# Baseline engine noise radius in blocks for motorized vehicles (Superb Warfare & modded vehicles, 0 - 128, 0 = disabled; scaled per tier from electric to aircraft).");
+        lines.add("# Базовая дальность шума двигателя моторизованного транспорта в блоках (Superb Warfare и др., 0 - 128, 0 = выкл; масштабируется по классу от электро до авиации).");
+        lines.add("vehicle_engine_range=" + format(vehicleEngineRange));
+        lines.add("");
         lines.add("# ============================================================================");
         lines.add("# 4. WEATHER & STEALTH GEAR MODIFIERS / ПОГОДА И ЭКИПИРОВКА СКРЫТНОСТИ");
         lines.add("# ============================================================================");
@@ -2207,6 +2331,11 @@ public final class ServerSettings {
         lines.add("# Делает ли факел/фонарь в руке игрока заметнее издалека и скрывает ли темнота в приседе.");
         lines.add("held_light_enabled=" + heldLightEnabled);
         lines.add("held_light_bonus=" + format(heldLightBonus));
+        lines.add("# Directional flashlight/headlamp beam detection in darkness: enable, max beam distance in blocks (0 - 48), and cone half-angle in degrees (5 - 60).");
+        lines.add("# Обнаружение направленного луча фонарика/налобника в темноте: вкл/выкл, макс. дальность луча в блоках (0 - 48) и половина угла конуса в градусах (5 - 60).");
+        lines.add("flashlight_beam_enabled=" + flashlightBeamEnabled);
+        lines.add("flashlight_beam_range=" + format(flashlightBeamRange));
+        lines.add("flashlight_beam_angle=" + format(flashlightBeamAngle));
         lines.add("darkness_stealth_enabled=" + darknessStealthEnabled);
         lines.add("darkness_min_visibility=" + format(darknessMinVisibility));
         lines.add("sneak_sight_multiplier=" + format(sneakSightMultiplier));

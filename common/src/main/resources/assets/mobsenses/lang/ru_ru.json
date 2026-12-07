@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "Ширина угла",
   "gui.mobsenses.sight.fov_degrees.tip": "Горизонтальный угол обзора мобов в градусах при включённом угле зрения (60°–360°, по умолчанию 150°).",
   "gui.mobsenses.sight.back_sense_range": "Чуйка сзади",
-  "gui.mobsenses.sight.back_sense_range.tip": "Радиус «шестого чутья» за спиной моба: при подходе вплотную со спины моб всё равно почует вас (0 м = полная слепая зона)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Радиус «шестого чутья» за спиной моба: при подходе вплотную со спины моб всё равно почует вас (0 м = полная слепая зона).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Шум двигателей",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Базовый радиус слышимости двигателей транспорта в блоках (0 = выкл.; масштабируется по классу от электро до авиации).",
+  "gui.mobsenses.sight.flashlight_beam": "Луч фонарика",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Направленный луч включённого фонарика или налобного фонаря в темноте привлекает мобов в прямой видимости.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Дальность луча",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Максимальная дальность обнаружения направленным лучом фонарика в блоках (0–48 м, по умолчанию 24 м).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Полуугол луча",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Максимальный полуугол конуса обнаружения лучом фонарика в градусах (5°–60°, по умолчанию 25°)."
 }

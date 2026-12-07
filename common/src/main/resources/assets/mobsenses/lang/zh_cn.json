@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "视野角度",
   "gui.mobsenses.sight.fov_degrees.tip": "开启生物视野后的水平视锥角度（60°–360°，默认 150°）。",
   "gui.mobsenses.sight.back_sense_range": "背后察觉距离",
-  "gui.mobsenses.sight.back_sense_range.tip": "生物身后的近距离直觉半径，过于贴近背后仍会被察觉（0 m 表示完全盲区）。"
+  "gui.mobsenses.sight.back_sense_range.tip": "生物身后的近距离直觉半径，过于贴近背后仍会被察觉（0 m 表示完全盲区）。",
+  "gui.mobsenses.hearing.vehicle_engine_range": "载具引擎声距",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "机动载具引擎的基础可听半径（方块；0 表示禁用，按电动至航空载具分级缩放）。",
+  "gui.mobsenses.sight.flashlight_beam": "手电光束侦测",
+  "gui.mobsenses.sight.flashlight_beam.tip": "在黑暗中用开启的手电筒或头灯光束照射视线无遮挡的怪物会引起其警觉。",
+  "gui.mobsenses.sight.flashlight_beam_range": "光束距离",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "定向手电光束的最大侦测距离（0–48 m，默认 24 m）。",
+  "gui.mobsenses.sight.flashlight_beam_angle": "光束半角",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "定向手电侦测光锥的最大半角角度（5°–60°，默认 25°）。"
 }

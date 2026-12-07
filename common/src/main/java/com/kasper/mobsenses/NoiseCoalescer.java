@@ -33,7 +33,7 @@ public final class NoiseCoalescer {
                                  double x, double y, double z, double range, int mergedCount) {
     }
 
-    /** Temporary loud sound source that masks quieter nearby noises (explosions, bells, note blocks, loud gunfire). */
+    /** Temporary loud sound source that masks quieter nearby noises (explosions, bells, note blocks, loud gunfire, loud vehicles). */
     @com.github.bsideup.jabel.Desugar
     public record SoundCover(String world, double x, double y, double z,
                              double radius, double coverPower, long expiresAtMs) {
@@ -176,7 +176,8 @@ public final class NoiseCoalescer {
         boolean loudSource = kind == NoiseModel.Kind.EXPLOSION
                 || kind == NoiseModel.Kind.BELL
                 || kind == NoiseModel.Kind.NOTE_BLOCK
-                || (kind == NoiseModel.Kind.GUNSHOT && range >= 20.0);
+                || (kind == NoiseModel.Kind.GUNSHOT && range >= 20.0)
+                || (kind == NoiseModel.Kind.VEHICLE && range >= 24.0);
         if (!loudSource) {
             return;
         }

@@ -67,6 +67,18 @@ public final class TacticalTargets {
     }
 
     /**
+     * Whether a sound event is urgent and should skip Stage-1 suspicion (all urgent {@link NoiseModel.Kind}
+     * categories plus loud vehicle horns such as {@code mobsenses:vehicle_horn}, while routine distant
+     * {@code mobsenses:vehicle_engine} rumbles allow Stage-1 suspicion at the outer fringe).
+     */
+    public static boolean isUrgentEvent(NoiseModel.Kind kind, String eventId) {
+        if (isUrgentKind(kind)) {
+            return true;
+        }
+        return "vehicle_horn".equals(NoiseModel.normalizeEvent(eventId));
+    }
+
+    /**
      * Whether a sound at {@code distSq} inside {@code audibleRange} falls in the outer fringe
      * where an unaware mob pauses and looks toward the source first before moving on a second cue.
      */
@@ -77,12 +89,13 @@ public final class TacticalTargets {
 
     /**
      * Whether a sound event at {@code distSq} inside {@code audibleRange} falls in the outer fringe
-     * where an unaware mob pauses and looks toward the source first. Intentionally thrown decoys
-     * ({@code mobsenses:decoy_land}) skip Stage-1 stationary pause so they reliably lure guards away.
+     * where an unaware mob pauses and looks toward the source first. Urgent sounds (including
+     * {@code mobsenses:vehicle_horn}) and intentionally thrown decoys ({@code mobsenses:decoy_land})
+     * skip Stage-1 stationary pause so they alert or lure mobs immediately.
      */
     public static boolean shouldPauseSuspiciously(NoiseModel.Kind kind, String eventId, double distSq,
                                                   double audibleRange, boolean enabled) {
-        if (!enabled || kind == null || isUrgentKind(kind) || !(audibleRange > 0.0) || !(distSq >= 0.0)) {
+        if (!enabled || kind == null || isUrgentEvent(kind, eventId) || !(audibleRange > 0.0) || !(distSq >= 0.0)) {
             return false;
         }
         if ("decoy_land".equals(NoiseModel.normalizeEvent(eventId))) {

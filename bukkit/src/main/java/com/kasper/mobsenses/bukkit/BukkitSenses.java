@@ -16,12 +16,15 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Keyed;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Boss;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
@@ -30,9 +33,13 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.util.Vector;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -62,6 +69,8 @@ public final class BukkitSenses {
     public static final String PERM_BYPASS = "mobsenses.bypass";
 
     private static final boolean HAS_PAPER_PATHFINDER = hasClass("com.destroystokyo.paper.entity.Pathfinder");
+    private static final Method ITEM_META_GET_AS_COMPONENT_STRING = findMethod(ItemMeta.class, "getAsComponentString");
+    private static final Method ITEM_META_GET_AS_STRING = findMethod(ItemMeta.class, "getAsString");
     private static final int SENSE_TICK_INTERVAL = 10;
     private static final int MAX_RAY_CHECKS_PER_NOISE = 24;
     private static final long HORDE_RALLY_COOLDOWN_MS = 4000L;
@@ -86,6 +95,7 @@ public final class BukkitSenses {
     private static final Map<UUID, DirectHurt> LAST_DIRECT_HURT_MS = new ConcurrentHashMap<>();
     private static final Map<UUID, DirectHurt> LEGITIMATE_PURSUIT = new ConcurrentHashMap<>();
     private static final Map<UUID, PlayerSightSnapshot> PLAYER_SIGHT_SNAPSHOTS = new ConcurrentHashMap<>();
+    private static final Map<UUID, VehiclePos> LAST_VEHICLE_POS = new ConcurrentHashMap<>();
     private static int tickCounter;
     private static volatile Plugin activePlugin;
     private static volatile Scheduling activeScheduling;
@@ -172,6 +182,24 @@ public final class BukkitSenses {
         }
     }
 
+    private static final class VehiclePos {
+        final UUID vehicleId;
+        final String worldName;
+        final double x;
+        final double y;
+        final double z;
+        final long atMs;
+
+        VehiclePos(UUID vehicleId, String worldName, double x, double y, double z, long atMs) {
+            this.vehicleId = vehicleId;
+            this.worldName = worldName;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.atMs = atMs;
+        }
+    }
+
     private BukkitSenses() {
     }
 
@@ -186,6 +214,7 @@ public final class BukkitSenses {
         LAST_DIRECT_HURT_MS.clear();
         LEGITIMATE_PURSUIT.clear();
         PLAYER_SIGHT_SNAPSHOTS.clear();
+        LAST_VEHICLE_POS.clear();
     }
 
     public static void forgetPlayer(UUID playerId) {
@@ -194,6 +223,7 @@ public final class BukkitSenses {
             MobSenses.clearPlayerAlert(playerId);
             PLAYER_SIGHT_SNAPSHOTS.remove(playerId);
             LAST_DECOY_DROP_MS.remove(playerId);
+            LAST_VEHICLE_POS.remove(playerId);
         }
     }
 
@@ -315,6 +345,9 @@ public final class BukkitSenses {
                 if (!PLAYER_SIGHT_SNAPSHOTS.isEmpty()) {
                     PLAYER_SIGHT_SNAPSHOTS.entrySet().removeIf(e -> e.getValue().atMs < cutoff);
                 }
+                if (!LAST_VEHICLE_POS.isEmpty()) {
+                    LAST_VEHICLE_POS.entrySet().removeIf(e -> (now - e.getValue().atMs) > 10_000L);
+                }
             }
 
             if (!TRACKED_DECOYS.isEmpty()) {
@@ -420,7 +453,7 @@ public final class BukkitSenses {
         int rayChecks = 0;
         double normalSpeed = MobSenses.settings().investigateSpeed();
         double urgentSpeed = MobSenses.settings().urgentInvestigateSpeed();
-        double speed = TacticalTargets.isUrgentKind(noise.kind()) ? urgentSpeed : normalSpeed;
+        double speed = TacticalTargets.isUrgentEvent(noise.kind(), noise.eventId()) ? urgentSpeed : normalSpeed;
 
         int maxAlerts = MobSenses.settings().maxAlertedMobs();
         TacticalTargets.HazardWorld hazardWorld = BukkitAcoustics.hazardWorld(world);
@@ -485,12 +518,15 @@ public final class BukkitSenses {
             return;
         }
         if (isBypassed(player) || (player.getGameMode() == GameMode.CREATIVE && !MobSenses.debug())) {
+            LAST_VEHICLE_POS.remove(player.getUniqueId());
             return;
         }
         Preset preset = MobSenses.settings().presetOf(worldName);
         if (preset == Preset.OFF) {
+            LAST_VEHICLE_POS.remove(player.getUniqueId());
             return;
         }
+        tickPlayerVehicleNoise(world, worldName, player, now);
         Location ploc = player.getLocation();
         double px = ploc.getX();
         double py = ploc.getY();
@@ -710,6 +746,69 @@ public final class BukkitSenses {
         }
     }
 
+    private static void tickPlayerVehicleNoise(World world, String worldName, Player player, long now) {
+        UUID playerId = player.getUniqueId();
+        if (!player.isInsideVehicle() || !(MobSenses.settings().vehicleEngineRange() > 0.0)) {
+            LAST_VEHICLE_POS.remove(playerId);
+            return;
+        }
+        Entity vehicle = player.getVehicle();
+        if (vehicle == null || !vehicle.isValid() || vehicle instanceof LivingEntity) {
+            LAST_VEHICLE_POS.remove(playerId);
+            return;
+        }
+        String vId = entityTypeId(vehicle);
+        if (NoiseModel.isSilentVanillaMount(vId)) {
+            LAST_VEHICLE_POS.remove(playerId);
+            return;
+        }
+        Location loc = vehicle.getLocation();
+        if (loc == null || loc.getWorld() != world) {
+            LAST_VEHICLE_POS.remove(playerId);
+            return;
+        }
+        double velSpeed = 0.0;
+        try {
+            Vector vel = vehicle.getVelocity();
+            if (vel != null && Double.isFinite(vel.getX()) && Double.isFinite(vel.getZ())) {
+                velSpeed = Math.hypot(vel.getX(), vel.getZ());
+            }
+        } catch (Throwable ignored) {
+        }
+        double posSpeed = 0.0;
+        VehiclePos prev = LAST_VEHICLE_POS.get(playerId);
+        if (prev != null && prev.vehicleId.equals(vehicle.getUniqueId()) && worldName.equals(prev.worldName)) {
+            long dtMs = now - prev.atMs;
+            if (dtMs >= 100L && dtMs <= 2000L) {
+                double horiz = Math.hypot(loc.getX() - prev.x, loc.getZ() - prev.z);
+                if (horiz <= 32.0) {
+                    posSpeed = horiz / (dtMs / 50.0);
+                }
+            }
+        }
+        LAST_VEHICLE_POS.put(playerId, new VehiclePos(
+                vehicle.getUniqueId(), worldName, loc.getX(), loc.getY(), loc.getZ(), now));
+
+        double speed = Math.max(velSpeed, posSpeed);
+        if (speed > 0.05) {
+            double throttle = Math.max(0.35, Math.min(1.15, speed / 0.45));
+            double envMult = envMultiplier(world, player, NoiseModel.Kind.VEHICLE);
+            double engineMult = NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.LIGHT, throttle);
+            if (engineMult > 0.0) {
+                MobSenses.gameEvent(
+                        "mobsenses:vehicle_engine",
+                        worldName,
+                        loc.getX(), loc.getY(), loc.getZ(),
+                        NoiseModel.Posture.WALKING,
+                        null,
+                        vId,
+                        true,
+                        envMult * engineMult,
+                        playerId);
+            }
+        }
+    }
+
     private static double sightRangeFor(World world, Player player, Preset preset, double baseSight) {
         Location ploc = player.getLocation();
         Block block = ploc.getBlock();
@@ -718,9 +817,16 @@ public final class BukkitSenses {
         EntityEquipment eq = player.getEquipment();
         int heldLight = 0;
         if (eq != null && MobSenses.settings().heldLightEnabled()) {
+            ItemStack main = eq.getItemInMainHand();
+            ItemStack off = eq.getItemInOffHand();
             heldLight = Math.max(
-                    SightModel.heldItemLight(itemId(eq.getItemInMainHand())),
-                    SightModel.heldItemLight(itemId(eq.getItemInOffHand())));
+                    SightModel.heldItemLight(itemId(main), itemTagSummary(main)),
+                    SightModel.heldItemLight(itemId(off), itemTagSummary(off)));
+            ItemStack helmet = eq.getHelmet();
+            String helmetId = itemId(helmet);
+            if (SightModel.isHeadlampItem(helmetId)) {
+                heldLight = Math.max(heldLight, SightModel.heldItemLight(helmetId, itemTagSummary(helmet)));
+            }
         }
         double effectiveSight = SightModel.effectiveSightRange(
                 baseSight, blockLight, skyLight, heldLight,
@@ -1295,11 +1401,208 @@ public final class BukkitSenses {
         return mob instanceof Boss || ServerSettings.isKnownBossId(type);
     }
 
-    private static String itemId(ItemStack stack) {
-        if (stack == null || stack.getType().isAir()) {
+    private static String entityTypeId(Entity entity) {
+        if (entity == null) {
             return "";
         }
-        return BukkitAcoustics.materialId(stack.getType());
+        try {
+            EntityType type = entity.getType();
+            if (type == null) {
+                return "";
+            }
+            if (type instanceof Keyed) {
+                NamespacedKey key = ((Keyed) type).getKey();
+                if (key != null) {
+                    String s = key.toString();
+                    if (s != null && !s.isEmpty()) {
+                        return s.toLowerCase(Locale.ROOT);
+                    }
+                }
+            }
+            return "minecraft:" + type.name().toLowerCase(Locale.ROOT);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String itemId(ItemStack stack) {
+        if (stack == null) {
+            return "";
+        }
+        Material type = stack.getType();
+        if (type == null || type.isAir()) {
+            return "";
+        }
+        try {
+            if (type instanceof Keyed) {
+                NamespacedKey key = ((Keyed) type).getKey();
+                if (key != null) {
+                    String s = key.toString();
+                    if (s != null && !s.isEmpty()) {
+                        return s.toLowerCase(Locale.ROOT);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return BukkitAcoustics.materialId(type);
+    }
+
+    private static String itemTagSummary(ItemStack item) {
+        if (item == null || item.getType() == null || item.getType().isAir() || !item.hasItemMeta()) {
+            return null;
+        }
+        try {
+            ItemMeta meta = item.getItemMeta();
+            if (meta == null) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder(128);
+            if (ITEM_META_GET_AS_COMPONENT_STRING != null) {
+                try {
+                    Object raw = ITEM_META_GET_AS_COMPONENT_STRING.invoke(meta);
+                    if (raw instanceof String && !((String) raw).isEmpty()) {
+                        appendBounded(sb, (String) raw, 2048);
+                    }
+                } catch (Throwable ignored) {
+                }
+            } else if (ITEM_META_GET_AS_STRING != null) {
+                try {
+                    Object raw = ITEM_META_GET_AS_STRING.invoke(meta);
+                    if (raw instanceof String && !((String) raw).isEmpty()) {
+                        appendBounded(sb, (String) raw, 2048);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                PersistentDataContainer pdc = meta.getPersistentDataContainer();
+                if (pdc != null) {
+                    appendPdc(sb, pdc, 0);
+                }
+            } catch (Throwable ignored) {
+            }
+            return sb.length() > 0 ? sb.toString() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void appendPdc(StringBuilder sb, PersistentDataContainer pdc, int depth) {
+        if (pdc == null || depth > 3 || sb.length() >= 3072) {
+            return;
+        }
+        Set<NamespacedKey> keys = pdc.getKeys();
+        if (keys == null || keys.isEmpty()) {
+            return;
+        }
+        for (NamespacedKey key : keys) {
+            if (sb.length() >= 3072) {
+                break;
+            }
+            if (key == null) {
+                continue;
+            }
+            String keyStr = key.toString();
+            if (pdc.has(key, PersistentDataType.BYTE)) {
+                Byte v = pdc.get(key, PersistentDataType.BYTE);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.byteValue()).append('b');
+                }
+            } else if (pdc.has(key, PersistentDataType.INTEGER)) {
+                Integer v = pdc.get(key, PersistentDataType.INTEGER);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.intValue());
+                }
+            } else if (pdc.has(key, PersistentDataType.SHORT)) {
+                Short v = pdc.get(key, PersistentDataType.SHORT);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.shortValue());
+                }
+            } else if (pdc.has(key, PersistentDataType.LONG)) {
+                Long v = pdc.get(key, PersistentDataType.LONG);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.longValue());
+                }
+            } else if (pdc.has(key, PersistentDataType.FLOAT)) {
+                Float v = pdc.get(key, PersistentDataType.FLOAT);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.floatValue());
+                }
+            } else if (pdc.has(key, PersistentDataType.DOUBLE)) {
+                Double v = pdc.get(key, PersistentDataType.DOUBLE);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=').append(v.doubleValue());
+                }
+            } else if (pdc.has(key, PersistentDataType.STRING)) {
+                String v = pdc.get(key, PersistentDataType.STRING);
+                if (v != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append('=');
+                    if (isRawPdcScalar(v)) {
+                        sb.append(v);
+                    } else {
+                        sb.append('"');
+                        appendBounded(sb, v.replace('"', '\''), 192);
+                        sb.append('"');
+                    }
+                }
+            } else if (pdc.has(key, PersistentDataType.TAG_CONTAINER)) {
+                PersistentDataContainer nested = pdc.get(key, PersistentDataType.TAG_CONTAINER);
+                if (nested != null) {
+                    appendSep(sb);
+                    sb.append(keyStr).append("={");
+                    appendPdc(sb, nested, depth + 1);
+                    sb.append('}');
+                }
+            }
+        }
+    }
+
+    private static boolean isRawPdcScalar(String s) {
+        if (s == null || s.isEmpty() || s.length() > 16) {
+            return false;
+        }
+        if ("true".equalsIgnoreCase(s) || "false".equalsIgnoreCase(s)) {
+            return true;
+        }
+        boolean digit = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') {
+                digit = true;
+            } else if (c != '.' && c != '-' && c != '+') {
+                return false;
+            }
+        }
+        return digit;
+    }
+
+    private static void appendSep(StringBuilder sb) {
+        int len = sb.length();
+        if (len > 0) {
+            char last = sb.charAt(len - 1);
+            if (last != '{' && last != '[' && last != ',' && last != ' ') {
+                sb.append(',');
+            }
+        }
+    }
+
+    private static void appendBounded(StringBuilder sb, String s, int maxChars) {
+        if (s == null || s.isEmpty() || maxChars <= 0) {
+            return;
+        }
+        if (s.length() <= maxChars) {
+            sb.append(s);
+        } else {
+            sb.append(s, 0, maxChars);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -1415,6 +1718,14 @@ public final class BukkitSenses {
             } catch (Throwable ignored) {
             }
         });
+    }
+
+    private static Method findMethod(Class<?> owner, String name) {
+        try {
+            return owner.getMethod(name);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static boolean hasClass(String name) {

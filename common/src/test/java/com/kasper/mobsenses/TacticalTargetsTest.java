@@ -179,4 +179,26 @@ class TacticalTargetsTest {
         assertTrue(customHighThreshold.flee(), "50% HP must flee when threshold is raised to 60%");
         assertTrue(customHighThreshold.targetX() < -5.0);
     }
+
+    @Test
+    void vehicleEngineAllowsOuterFringeSuspicionWhileVehicleHornIsUrgent() {
+        assertFalse(TacticalTargets.isUrgentKind(NoiseModel.Kind.VEHICLE));
+        assertFalse(TacticalTargets.isUrgentEvent(NoiseModel.Kind.VEHICLE, "mobsenses:vehicle_engine"));
+        assertTrue(TacticalTargets.isUrgentEvent(NoiseModel.Kind.VEHICLE, "mobsenses:vehicle_horn"));
+
+        // Distant engine rumble in outer fringe (> 0.62 * range) triggers Stage-1 suspicion pause
+        assertTrue(TacticalTargets.shouldPauseSuspiciously(
+                NoiseModel.Kind.VEHICLE, "mobsenses:vehicle_engine", 22.0 * 22.0, 26.0, true));
+        // Closer engine rumble skips suspicion and draws mobs right away
+        assertFalse(TacticalTargets.shouldPauseSuspiciously(
+                NoiseModel.Kind.VEHICLE, "mobsenses:vehicle_engine", 10.0 * 10.0, 26.0, true));
+        // Loud vehicle horn skips Stage-1 suspicion pause even at the outer fringe
+        assertFalse(TacticalTargets.shouldPauseSuspiciously(
+                NoiseModel.Kind.VEHICLE, "mobsenses:vehicle_horn", 34.0 * 34.0, 38.0, true));
+        // Vehicle cannon & laser are Kind.GUNSHOT (urgent)
+        assertFalse(TacticalTargets.shouldPauseSuspiciously(
+                NoiseModel.Kind.GUNSHOT, "mobsenses:vehicle_cannon", 50.0 * 50.0, 56.0, true));
+        assertFalse(TacticalTargets.shouldPauseSuspiciously(
+                NoiseModel.Kind.GUNSHOT, "mobsenses:vehicle_laser", 28.0 * 28.0, 32.0, true));
+    }
 }

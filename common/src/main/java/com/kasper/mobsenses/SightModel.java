@@ -1,10 +1,14 @@
 package com.kasper.mobsenses;
 
+import java.util.Locale;
+
 /**
  * Models how light and posture affect how far mobs can see a player:
  * <ul>
- *   <li>Holding a torch, lantern, or other light source in the main hand or off-hand lights the player
- *       up and extends the distance from which mobs notice them.</li>
+ *   <li>Holding a torch, lantern, flashlight, headlamp, or other active light source in the main hand,
+ *       off-hand, helmet, or Curios slot lights the player up and extends the distance from which mobs
+ *       notice them.</li>
+ *   <li>Shining a directional flashlight or headlamp beam in darkness exposes mobs inside the cone.</li>
  *   <li>Standing or sneaking in darkness shrinks the distance from which mobs can spot the player.</li>
  * </ul>
  */
@@ -19,6 +23,14 @@ public final class SightModel {
     /** Maximum visibility multiplier when holding a bright light source while sprinting. */
     public static final double MAX_VISIBILITY_FACTOR = 3.75;
 
+    private static final String[] PRIMARY_ON_KEYS = {
+            "ison", "is_on", "active", "enabled", "lit", "on"
+    };
+
+    private static final String[] ENERGY_KEYS = {
+            "batteryenergy", "energy", "battery", "charge", "power", "fuel", "gunflashlight_battery"
+    };
+
     private SightModel() {
     }
 
@@ -27,13 +39,55 @@ public final class SightModel {
      * (e.g. {@code "minecraft:torch"}, {@code "minecraft:lantern"}, {@code "minecraft:soul_torch"}).
      */
     public static int heldItemLight(String itemId) {
+        return heldItemLight(itemId, null);
+    }
+
+    /**
+     * Estimates the light level ({@code 0..15}) emitted by a held or equipped item from its identifier
+     * and serialized SNBT or MC 1.20.5+ {@code DataComponentMap} string summary.
+     * <p>
+     * Non-light parts and explicitly OFF/dead/empty/broken variants are rejected before generic
+     * {@code "torch"}/{@code "lantern"} rules, and toggleable flashlights/headlamps are evaluated
+     * conservatively so unpowered or switched-off flashlights always return {@code 0}.
+     */
+    public static int heldItemLight(String itemId, String tagSummary) {
         if (itemId == null || itemId.isEmpty()) {
             return 0;
         }
-        String name = NoiseModel.normalizeEvent(itemId);
+        String full = itemId.trim().toLowerCase(Locale.ROOT);
+        String name = NoiseModel.normalizeEvent(full);
         if (name.isEmpty() || "air".equals(name)) {
             return 0;
         }
+        if (isExcludedNonLightName(name)) {
+            return 0;
+        }
+
+        // Known toggleable flashlight mods (SNBT + MC 1.20.5+ DataComponentMap syntax)
+        if ("flashlightmod:flashlight".equals(full)) {
+            return evaluateFlashlightModTag(tagSummary);
+        }
+        if ("powered_flashlight:flashlight".equals(full)) {
+            return evaluatePoweredFlashlightTag(tagSummary);
+        }
+        if ("flashlights:flashlight".equals(full)) {
+            Boolean isOn = parseTagBoolean(tagSummary, "is_on");
+            return Boolean.TRUE.equals(isOn) ? 15 : 0;
+        }
+
+        // Known item-swap ON IDs (TCT Flashlight, Another Flashlight Mod, etc.)
+        if ("flashlight:flashlight".equals(full) || "flashlight:headlamp_helmet".equals(full)) {
+            return 15;
+        }
+        boolean flashlight = isFlashlightName(name);
+        boolean headlamp = isHeadlampName(name);
+        if (flashlight || headlamp) {
+            if (name.endsWith("_on") || name.contains("_on_")) {
+                return 15;
+            }
+            return evaluateGenericFlashlightTag(tagSummary);
+        }
+
         if (name.contains("soul_torch") || name.contains("soul_lantern") || name.contains("crying_obsidian")) {
             return 10;
         }
@@ -55,6 +109,445 @@ public final class SightModel {
             return 5;
         }
         return 0;
+    }
+
+    /**
+     * Whether {@code itemId} identifies a handheld/mounted directional flashlight item (excluding
+     * batteries, bulbs, lenses, casings, goggles, and headlamps).
+     */
+    public static boolean isFlashlightItem(String itemId) {
+        if (itemId == null || itemId.isEmpty()) {
+            return false;
+        }
+        String name = NoiseModel.normalizeEvent(itemId);
+        if (name.isEmpty() || isNonLightPartName(name) || isHeadlampName(name)) {
+            return false;
+        }
+        return isFlashlightName(name);
+    }
+
+    /**
+     * Whether {@code itemId} identifies a wearable headlamp or lighted mining helmet (excluding
+     * night-vision goggles, batteries, bulbs, lenses, casings, and ordinary armor helmets).
+     */
+    public static boolean isHeadlampItem(String itemId) {
+        if (itemId == null || itemId.isEmpty()) {
+            return false;
+        }
+        String name = NoiseModel.normalizeEvent(itemId);
+        if (name.isEmpty() || isNonLightPartName(name)) {
+            return false;
+        }
+        return isHeadlampName(name);
+    }
+
+    /**
+     * Checks whether a 3D target point {@code (tx, ty, tz)} falls within a directional light beam
+     * originating at {@code (ox, oy, oz)} pointing along {@code (dx, dy, dz)} up to {@code range}
+     * blocks with cone half-angle {@code halfAngleDeg} degrees.
+     */
+    public static boolean isInLightBeam(
+            double ox, double oy, double oz,
+            double dx, double dy, double dz,
+            double tx, double ty, double tz,
+            double range, double halfAngleDeg) {
+        if (!Double.isFinite(ox) || !Double.isFinite(oy) || !Double.isFinite(oz)
+                || !Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)
+                || !Double.isFinite(tx) || !Double.isFinite(ty) || !Double.isFinite(tz)
+                || !Double.isFinite(range) || !Double.isFinite(halfAngleDeg)
+                || !(range > 0.0) || !(halfAngleDeg > 0.0)) {
+            return false;
+        }
+        double vx = tx - ox;
+        double vy = ty - oy;
+        double vz = tz - oz;
+        double distSq = vx * vx + vy * vy + vz * vz;
+        if (distSq > range * range) {
+            return false;
+        }
+        if (distSq < 1.0e-12) {
+            return true;
+        }
+        double dirLenSq = dx * dx + dy * dy + dz * dz;
+        if (!(dirLenSq > 1.0e-12)) {
+            return false;
+        }
+        if (halfAngleDeg >= 180.0) {
+            return true;
+        }
+        double dot = (vx * dx + vy * dy + vz * dz) / Math.sqrt(distSq * dirLenSq);
+        double cosHalf = Math.cos(Math.toRadians(halfAngleDeg));
+        return dot >= (cosHalf - 1.0e-9);
+    }
+
+    /**
+     * Contrast effectiveness multiplier ({@code 0.0..1.0}) for a directional flashlight beam at a
+     * mob's ambient light level ({@code 0..15}): {@code 1.0} in darkness ({@code <= 5}), linear taper
+     * from {@code 1.0} down to {@code 0.35} across {@code 6..11}, and {@code 0.0} in bright daylight
+     * or well-lit rooms ({@code >= 12}).
+     */
+    public static double beamContrastFactor(int ambientLight) {
+        if (ambientLight >= 12) {
+            return 0.0;
+        }
+        if (ambientLight <= 5) {
+            return 1.0;
+        }
+        return 1.0 - ((ambientLight - 5) / 6.0) * 0.65;
+    }
+
+    private static boolean isNonLightPartName(String name) {
+        return name.contains("battery")
+                || name.contains("bulb")
+                || name.contains("lens")
+                || name.contains("casing")
+                || name.contains("goggles");
+    }
+
+    private static boolean isExcludedNonLightName(String name) {
+        return isNonLightPartName(name)
+                || name.contains("_off")
+                || name.contains("dead")
+                || name.contains("empty")
+                || name.contains("broken");
+    }
+
+    private static boolean isFlashlightName(String name) {
+        return name.contains("flashlight")
+                || name.contains("flash_light")
+                || name.contains("torchlight")
+                || name.contains("torch_light")
+                || name.contains("tactical_light")
+                || name.contains("shake_light")
+                || name.contains("pocket_light")
+                || name.contains("hand_lamp")
+                || name.contains("spotlight")
+                || name.contains("searchlight");
+    }
+
+    private static boolean isHeadlampName(String name) {
+        return name.contains("headlamp")
+                || name.contains("head_lamp")
+                || name.contains("headlight")
+                || name.contains("head_light")
+                || name.contains("miner_helmet")
+                || name.contains("mining_helmet");
+    }
+
+    /**
+     * Evaluates {@code flashlightmod:flashlight} for both keerdm's Flashier Flashlights
+     * ({@code IsOn} + {@code BatterySlot}/{@code BatteryEnergy} where missing {@code BatteryEnergy}
+     * means full energy) and Shen79's Immersive Flashlights ({@code enabled}, no battery).
+     */
+    private static int evaluateFlashlightModTag(String tagSummary) {
+        if (tagSummary == null || tagSummary.isEmpty()) {
+            return 0;
+        }
+        Boolean isOn = parseTagBoolean(tagSummary, "ison");
+        if (isOn != null) {
+            if (!isOn.booleanValue()) {
+                return 0;
+            }
+            String low = tagSummary.toLowerCase(Locale.ROOT);
+            String slotContent = extractCompoundValue(low, "batteryslot");
+            if (slotContent != null) {
+                String trimmed = slotContent.trim();
+                if (trimmed.isEmpty()
+                        || trimmed.contains("\"minecraft:air\"")
+                        || trimmed.contains("\"air\"")) {
+                    return 0;
+                }
+                Double count = parseTagNumber(trimmed, "count");
+                if (count != null && count.doubleValue() <= 0.0) {
+                    return 0;
+                }
+                Double batteryEnergy = parseTagNumber(trimmed, "batteryenergy");
+                if (batteryEnergy != null && batteryEnergy.doubleValue() <= 0.0) {
+                    return 0;
+                }
+                return 15;
+            }
+            Double topEnergy = parseTagNumber(low, "batteryenergy");
+            if (topEnergy != null && topEnergy.doubleValue() <= 0.0) {
+                return 0;
+            }
+            return 15;
+        }
+        Boolean enabled = parseTagBoolean(tagSummary, "enabled");
+        return Boolean.TRUE.equals(enabled) ? 15 : 0;
+    }
+
+    /**
+     * Evaluates {@code powered_flashlight:flashlight}: requires {@code active == true} and
+     * {@code energy > 0}.
+     */
+    private static int evaluatePoweredFlashlightTag(String tagSummary) {
+        if (tagSummary == null || tagSummary.isEmpty()) {
+            return 0;
+        }
+        Boolean active = parseTagBoolean(tagSummary, "active");
+        if (!Boolean.TRUE.equals(active)) {
+            return 0;
+        }
+        Double energy = parseTagNumber(tagSummary.toLowerCase(Locale.ROOT), "energy");
+        return (energy != null && energy.doubleValue() > 0.0) ? 15 : 0;
+    }
+
+    /**
+     * Conservative generic flashlight/headlamp fallback: requires an explicit ON boolean flag and
+     * no explicitly zero/depleted energy field; returns {@code 0} when no explicit ON state is found.
+     */
+    private static int evaluateGenericFlashlightTag(String tagSummary) {
+        if (tagSummary == null || tagSummary.isEmpty()) {
+            return 0;
+        }
+        boolean foundPrimaryTrue = false;
+        for (int i = 0; i < PRIMARY_ON_KEYS.length; i++) {
+            Boolean b = parseTagBoolean(tagSummary, PRIMARY_ON_KEYS[i]);
+            if (Boolean.FALSE.equals(b)) {
+                return 0;
+            }
+            if (Boolean.TRUE.equals(b)) {
+                foundPrimaryTrue = true;
+            }
+        }
+        if (!foundPrimaryTrue) {
+            Boolean powered = parseTagBoolean(tagSummary, "powered");
+            if (!Boolean.TRUE.equals(powered)) {
+                return 0;
+            }
+        }
+        String low = tagSummary.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < ENERGY_KEYS.length; i++) {
+            Double energy = parseTagNumber(low, ENERGY_KEYS[i]);
+            if (energy != null && energy.doubleValue() <= 0.0) {
+                return 0;
+            }
+        }
+        return 15;
+    }
+
+    private static Boolean parseTagBoolean(String tag, String lowerKey) {
+        if (tag == null || tag.isEmpty()) {
+            return null;
+        }
+        String low = tag.toLowerCase(Locale.ROOT);
+        int from = 0;
+        while (true) {
+            int idx = low.indexOf(lowerKey, from);
+            if (idx < 0) {
+                return null;
+            }
+            int valStart = findValueStart(low, idx, lowerKey.length());
+            if (valStart >= 0) {
+                Boolean parsed = readBooleanToken(low, valStart);
+                if (parsed != null) {
+                    return parsed;
+                }
+            }
+            from = idx + 1;
+        }
+    }
+
+    private static Double parseTagNumber(String lowTag, String lowerKey) {
+        if (lowTag == null || lowTag.isEmpty()) {
+            return null;
+        }
+        int from = 0;
+        while (true) {
+            int idx = lowTag.indexOf(lowerKey, from);
+            if (idx < 0) {
+                return null;
+            }
+            int valStart = findValueStart(lowTag, idx, lowerKey.length());
+            if (valStart >= 0) {
+                Double parsed = readNumberToken(lowTag, valStart);
+                if (parsed != null) {
+                    return parsed;
+                }
+            }
+            from = idx + 1;
+        }
+    }
+
+    private static String extractCompoundValue(String lowTag, String lowerKey) {
+        if (lowTag == null || lowTag.isEmpty()) {
+            return null;
+        }
+        int from = 0;
+        while (true) {
+            int idx = lowTag.indexOf(lowerKey, from);
+            if (idx < 0) {
+                return null;
+            }
+            int valStart = findValueStart(lowTag, idx, lowerKey.length());
+            if (valStart >= 0 && valStart < lowTag.length() && lowTag.charAt(valStart) == '{') {
+                int depth = 0;
+                boolean inQuote = false;
+                char quoteChar = 0;
+                for (int i = valStart; i < lowTag.length(); i++) {
+                    char c = lowTag.charAt(i);
+                    if (inQuote) {
+                        if (c == '\\' && i + 1 < lowTag.length()) {
+                            i++;
+                        } else if (c == quoteChar) {
+                            inQuote = false;
+                        }
+                    } else if (c == '"' || c == '\'') {
+                        inQuote = true;
+                        quoteChar = c;
+                    } else if (c == '{') {
+                        depth++;
+                    } else if (c == '}') {
+                        depth--;
+                        if (depth == 0) {
+                            return lowTag.substring(valStart + 1, i);
+                        }
+                    }
+                }
+                return lowTag.substring(valStart + 1);
+            }
+            from = idx + 1;
+        }
+    }
+
+    private static int findValueStart(String low, int keyIdx, int keyLen) {
+        int len = low.length();
+        boolean quoted = false;
+        char quoteChar = 0;
+        boolean namespacedKey = false;
+        int leftIdx = keyIdx - 1;
+        if (leftIdx >= 0 && (low.charAt(leftIdx) == '"' || low.charAt(leftIdx) == '\'')) {
+            quoted = true;
+            quoteChar = low.charAt(leftIdx);
+            leftIdx--;
+        }
+        if (leftIdx >= 0) {
+            char left = low.charAt(leftIdx);
+            if (isKeyIdentChar(left)) {
+                return -1;
+            }
+            if (left == ':') {
+                if (quoted) {
+                    return -1;
+                }
+                namespacedKey = true;
+                int ns = leftIdx - 1;
+                while (ns >= 0 && (isKeyIdentChar(low.charAt(ns)) || low.charAt(ns) == '-' || low.charAt(ns) == '.')) {
+                    ns--;
+                }
+                if (ns >= 0 && (low.charAt(ns) == '"' || low.charAt(ns) == '\'')) {
+                    int beforeQuote = ns - 1;
+                    if (beforeQuote >= 0 && (low.charAt(beforeQuote) == ':' || low.charAt(beforeQuote) == '=')) {
+                        return -1;
+                    }
+                    quoted = true;
+                    quoteChar = low.charAt(ns);
+                }
+            } else if (left == '=') {
+                return -1;
+            }
+        }
+        int i = keyIdx + keyLen;
+        if (quoted) {
+            if (i >= len || low.charAt(i) != quoteChar) {
+                return -1;
+            }
+            i++;
+        } else if (i < len && isKeyIdentChar(low.charAt(i))) {
+            return -1;
+        }
+        while (i < len && low.charAt(i) == ' ') {
+            i++;
+        }
+        if (i >= len) {
+            return -1;
+        }
+        char sep = low.charAt(i);
+        if (sep == ':') {
+            if (namespacedKey && !quoted) {
+                return -1;
+            }
+            i++;
+        } else if (sep == '=') {
+            i++;
+            if (i < len && low.charAt(i) == '>') {
+                i++;
+            }
+        } else {
+            return -1;
+        }
+        while (i < len && low.charAt(i) == ' ') {
+            i++;
+        }
+        return i < len ? i : -1;
+    }
+
+    private static Boolean readBooleanToken(String low, int start) {
+        if (matchesToken(low, start, "true") || matchesToken(low, start, "1b") || matchesToken(low, start, "1")) {
+            return Boolean.TRUE;
+        }
+        if (matchesToken(low, start, "false") || matchesToken(low, start, "0b") || matchesToken(low, start, "0")) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static boolean matchesToken(String s, int start, String token) {
+        int end = start + token.length();
+        if (end > s.length() || !s.regionMatches(start, token, 0, token.length())) {
+            return false;
+        }
+        return end == s.length() || isValueDelimiter(s.charAt(end));
+    }
+
+    private static Double readNumberToken(String low, int start) {
+        int len = low.length();
+        int i = start;
+        if (i < len && (low.charAt(i) == '-' || low.charAt(i) == '+')) {
+            i++;
+        }
+        boolean seenDigit = false;
+        boolean seenDot = false;
+        while (i < len) {
+            char c = low.charAt(i);
+            if (c >= '0' && c <= '9') {
+                seenDigit = true;
+                i++;
+            } else if (c == '.' && !seenDot) {
+                seenDot = true;
+                i++;
+            } else {
+                break;
+            }
+        }
+        if (!seenDigit) {
+            return null;
+        }
+        int numEnd = i;
+        if (i < len) {
+            char suffix = low.charAt(i);
+            if (suffix == 'b' || suffix == 's' || suffix == 'l' || suffix == 'f' || suffix == 'd') {
+                i++;
+            }
+        }
+        if (i < len && !isValueDelimiter(low.charAt(i))) {
+            return null;
+        }
+        try {
+            double val = Double.parseDouble(low.substring(start, numEnd));
+            return Double.isFinite(val) ? Double.valueOf(val) : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isKeyIdentChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    private static boolean isValueDelimiter(char c) {
+        return c == ',' || c == '}' || c == ']' || c == ')' || c == ';' || Character.isWhitespace(c);
     }
 
     /**

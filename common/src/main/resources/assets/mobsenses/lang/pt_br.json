@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "Ângulo FOV",
   "gui.mobsenses.sight.fov_degrees.tip": "Largura horizontal do cone de visão em graus com o FOV direcional ativo (60°–360°, padrão 150°).",
   "gui.mobsenses.sight.back_sense_range": "Sexto sentido",
-  "gui.mobsenses.sight.back_sense_range.tip": "Raio próximo atrás do mob em que chegar perto demais ainda revela o jogador (0 m = ponto cego total)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Raio próximo atrás do mob em que chegar perto demais ainda revela o jogador (0 m = ponto cego total).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Ruído de motores",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Raio base audível em blocos para motores de veículos (0 = desativado; escala por categoria de elétrico a aeronaves).",
+  "gui.mobsenses.sight.flashlight_beam": "Feixe de lanterna",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Iluminar mobs no escuro com uma lanterna ou lanterna frontal ativa alerta-os em linha de visão desobstruída.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Alcance do feixe",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Distância máxima de detecção do feixe direcional da lanterna em blocos (0–48 m, padrão 24 m).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Semiângulo do feixe",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Semiângulo máximo do cone direcional de detecção da lanterna em graus (5°–60°, padrão 25°)."
 }

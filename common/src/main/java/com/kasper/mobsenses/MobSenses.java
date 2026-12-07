@@ -306,7 +306,8 @@ public final class MobSenses {
             if (kind == null || (kind.requiresPlayerSource() && !playerInvolved)) {
                 return;
             }
-            double base = NoiseModel.baseRange(event, posture, material, blockId) * Math.max(0.0, envMultiplier);
+            double safeEnv = Double.isFinite(envMultiplier) ? Math.max(0.0, envMultiplier) : 0.0;
+            double base = NoiseModel.baseRange(event, posture, material, blockId) * safeEnv;
             double range = NoiseModel.effectiveRange(base, preset, settings.hearing());
             if (range >= NoiseModel.MIN_AUDIBLE_RANGE && settings.soundCoverEnabled()) {
                 double covered = COALESCER.applySoundCover(world, kind, x, y, z, range, now);

@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "Sichtwinkel",
   "gui.mobsenses.sight.fov_degrees.tip": "Horizontale Breite des Sichtfelds in Grad bei aktivem Sichtkegel (60°–360°, Standard 150°).",
   "gui.mobsenses.sight.back_sense_range": "Rücken-Sinn",
-  "gui.mobsenses.sight.back_sense_range.tip": "Nahbereichs-Sechster-Sinn hinter einem Mob, ab dem man durch zu nahes Anschleichen entdeckt wird (0 m = Aus)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Nahbereichs-Sechster-Sinn hinter einem Mob, ab dem man durch zu nahes Anschleichen entdeckt wird (0 m = Aus).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Fahrzeugmotoren",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Basis-Hörweite in Blöcken für motorisierte Fahrzeuge (0 = Aus; skaliert nach Klasse von Elektro bis Luftfahrt).",
+  "gui.mobsenses.sight.flashlight_beam": "Taschenlampenstrahl",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Das Anleuchten von Mobs in der Dunkelheit mit einer aktiven Taschen- oder Stirnlampe alarmiert sie bei freier Sichtlinie.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Strahlreichweite",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Maximale Erkennungsreichweite eines gerichteten Taschenlampenstrahls in Blöcken (0–48 m, Standard 24 m).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Strahl-Halbwinkel",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Maximaler Halbwinkel des gerichteten Taschenlampen-Erkennungskegels in Grad (5°–60°, Standard 25°)."
 }

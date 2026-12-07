@@ -21,7 +21,7 @@ public final class AdminCommands {
             "status", "preset", "hearing", "sight", "voice", "world",
             "set", "get", "reset", "hud", "debug", "reload", "help");
     private static final List<String> CATEGORIES = Jv.listOf(
-            "core", "server", "guns", "sounds", "stealth", "voice", "sight", "fov", "scent", "mobs", "ai", "ambush", "all");
+            "core", "server", "guns", "sounds", "vehicles", "stealth", "voice", "sight", "flashlight", "fov", "scent", "mobs", "ai", "ambush", "all");
     private static final List<String> HUD_MODES = Jv.listOf(
             "on", "off", "tactical", "minimal", "compact", "full", "auto_hide", "range", "style",
             "opacity", "offset", "bar", "reset",
@@ -687,6 +687,7 @@ public final class AdminCommands {
             case "surface_sound_scaling":
             case "sight_fov_enabled":
             case "held_light_enabled":
+            case "flashlight_beam_enabled":
             case "darkness_stealth_enabled":
             case "scent_enabled":
             case "blood_particles":
@@ -698,6 +699,12 @@ public final class AdminCommands {
             case "ignore_bosses":
             case "allow_client_hud":
                 return Jv.listOf("true", "false");
+            case "flashlight_beam_range":
+                return Jv.listOf("0", "16", "24", "32", "48");
+            case "flashlight_beam_angle":
+                return Jv.listOf("10", "15", "25", "35", "60");
+            case "vehicle_engine_range":
+                return Jv.listOf("0", "16", "24", "36", "48", "default");
             case "sight_fov_degrees":
                 return Jv.listOf("90", "120", "150", "180", "240", "360");
             case "sight_back_sense_range":

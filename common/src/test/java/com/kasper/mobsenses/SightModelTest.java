@@ -127,4 +127,147 @@ class SightModelTest {
         assertTrue(SightModel.isWithinFov(0, 65, 0, 0.0f, 0, 65, -10, true, 360.0, 0.0));
         assertTrue(SightModel.isWithinFov(0, 65, 0, Float.NaN, 0, 65, -10, true, 120.0, 0.0));
     }
+
+    @Test
+    void flashlightHeadlampModsNbtComponentsAndExclusionsEvaluatedAccurately() {
+        // Exclusions MUST run before generic "torch" / "lantern" rules
+        String[] excludedNonLights = {
+                "flashlightmod:battery",
+                "gunflashlight:battery",
+                "flashlight:battery",
+                "flashlight:flashlight_off",
+                "flashlight:night_vision_goggles_helmet",
+                "anotherflashlightmodport:flashlight_off",
+                "anotherflashlightmodport:shake_light_off",
+                "custom:torchlight_off",
+                "custom:lantern_off",
+                "custom:dead_flashlight",
+                "custom:empty_lantern",
+                "custom:broken_torch",
+                "custom:flashlight_bulb",
+                "custom:flashlight_lens",
+                "custom:flashlight_casing"
+        };
+        for (String id : excludedNonLights) {
+            assertEquals(0, SightModel.heldItemLight(id), "Excluded item must return 0: " + id);
+            assertEquals(0, SightModel.heldItemLight(id, "{IsOn:1b,enabled:1b,active:1b}"),
+                    "Excluded item must return 0 even with ON tags: " + id);
+        }
+
+        // Flashier Flashlights (keerdm, Forge 1.20.1) — IsOn + BatterySlot / BatteryEnergy
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight", "{}"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:0b,BatterySlot:{id:\"flashlightmod:battery\",Count:1b,tag:{BatteryEnergy:10000}}}"));
+        assertEquals(15, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:1b,BatterySlot:{id:\"flashlightmod:battery\",Count:1b,tag:{BatteryEnergy:8500}}}"));
+        // CRITICAL: missing BatteryEnergy on a fresh battery means FULL energy (10000 FE), NOT 0!
+        assertEquals(15, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:1b,BatterySlot:{id:\"flashlightmod:battery\",Count:1b}}"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:1b,BatterySlot:{id:\"flashlightmod:battery\",Count:1b,tag:{BatteryEnergy:0}}}"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:1b,BatterySlot:{}}"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{IsOn:1b,BatterySlot:{id:\"minecraft:air\",Count:0b}}"));
+        assertEquals(15, SightModel.heldItemLight("flashlightmod:flashlight", "{IsOn:1b}"));
+
+        // Immersive Flashlights (Shen79, NeoForge 1.21.1) — same registry ID, DataComponents.CUSTOM_DATA enabled
+        assertEquals(15, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{minecraft:custom_data=>CustomData[{enabled:1b}]}"));
+        assertEquals(0, SightModel.heldItemLight("flashlightmod:flashlight",
+                "{minecraft:custom_data=>CustomData[{enabled:0b}]}"));
+
+        // Powered Flashlight — requires active == true && energy > 0
+        assertEquals(15, SightModel.heldItemLight("powered_flashlight:flashlight", "{active:1b,energy:500}"));
+        assertEquals(0, SightModel.heldItemLight("powered_flashlight:flashlight", "{active:1b,energy:0}"));
+        assertEquals(0, SightModel.heldItemLight("powered_flashlight:flashlight", "{active:0b,energy:500}"));
+        assertEquals(0, SightModel.heldItemLight("powered_flashlight:flashlight", "{active:1b}"));
+        assertEquals(15, SightModel.heldItemLight("powered_flashlight:flashlight",
+                "{powered_flashlight:active=>true,powered_flashlight:energy=>120}"));
+        assertEquals(0, SightModel.heldItemLight("powered_flashlight:flashlight",
+                "{powered_flashlight:active=>true,powered_flashlight:energy=>0}"));
+
+        // Simple Flashlight (Fabric 1.21.1) — DataComponent flashlights:is_on
+        assertEquals(15, SightModel.heldItemLight("flashlights:flashlight", "{flashlights:is_on=>true}"));
+        assertEquals(0, SightModel.heldItemLight("flashlights:flashlight", "{flashlights:is_on=>false}"));
+        assertEquals(15, SightModel.heldItemLight("flashlights:flashlight", "{\"flashlights:is_on\":true}"));
+        assertEquals(15, SightModel.heldItemLight("flashlights:flashlight", "{is_on:1b}"));
+        assertEquals(0, SightModel.heldItemLight("flashlights:flashlight", "{}"));
+
+        // Item-swap ON IDs (TCT Flashlight, Another Flashlight Mod)
+        assertEquals(15, SightModel.heldItemLight("flashlight:flashlight"));
+        assertEquals(15, SightModel.heldItemLight("flashlight:lantern"));
+        assertEquals(15, SightModel.heldItemLight("flashlight:headlamp_helmet"));
+        assertEquals(15, SightModel.heldItemLight("anotherflashlightmodport:flashlight_on"));
+        assertEquals(15, SightModel.heldItemLight("anotherflashlightmodport:shake_light_on"));
+
+        // Conservative generic flashlight/headlamp fallback (never leaks stealth on OFF/fresh items or "torch" substring)
+        assertEquals(0, SightModel.heldItemLight("gunflashlight:flashlight", "{gunflashlight_battery:1.0f}"));
+        assertEquals(0, SightModel.heldItemLight("custom:torchlight"));
+        assertEquals(0, SightModel.heldItemLight("custom:torchlight", "{}"));
+        assertEquals(0, SightModel.heldItemLight("custom:tactical_flashlight", "{energy:1000}"));
+        assertEquals(0, SightModel.heldItemLight("custom:tactical_flashlight", "{Description:\"Turn on\"}"));
+        assertEquals(15, SightModel.heldItemLight("custom:torchlight", "{IsOn:1b}"));
+        assertEquals(15, SightModel.heldItemLight("custom:tactical_light", "{lit=>true}"));
+        assertEquals(15, SightModel.heldItemLight("custom:miner_headlamp", "{enabled:true,charge:0.8f}"));
+        assertEquals(0, SightModel.heldItemLight("custom:miner_headlamp", "{enabled:true,charge:0.0f}"));
+        assertEquals(0, SightModel.heldItemLight("custom:tactical_flashlight", "{active:true,energy:0}"));
+        assertEquals(0, SightModel.heldItemLight("custom:tactical_flashlight", "{IsOn:0b,powered:1b}"));
+        assertEquals(15, SightModel.heldItemLight("custom:tactical_flashlight", "{powered:1b}"));
+
+        // Item classification helpers
+        assertTrue(SightModel.isFlashlightItem("flashlightmod:flashlight"));
+        assertTrue(SightModel.isFlashlightItem("powered_flashlight:flashlight"));
+        assertTrue(SightModel.isFlashlightItem("flashlights:flashlight"));
+        assertTrue(SightModel.isFlashlightItem("gunflashlight:flashlight"));
+        assertTrue(SightModel.isFlashlightItem("flashlight:flashlight"));
+        assertTrue(SightModel.isFlashlightItem("anotherflashlightmodport:shake_light_on"));
+        assertTrue(SightModel.isFlashlightItem("custom:torchlight"));
+        assertTrue(SightModel.isFlashlightItem("custom:tactical_light"));
+        assertFalse(SightModel.isFlashlightItem("flashlightmod:battery"));
+        assertFalse(SightModel.isFlashlightItem("flashlight:lantern"));
+        assertFalse(SightModel.isFlashlightItem("flashlight:headlamp_helmet"));
+        assertFalse(SightModel.isFlashlightItem("flashlight:night_vision_goggles_helmet"));
+        assertFalse(SightModel.isFlashlightItem("minecraft:torch"));
+
+        assertTrue(SightModel.isHeadlampItem("flashlight:headlamp_helmet"));
+        assertTrue(SightModel.isHeadlampItem("custom:miner_helmet"));
+        assertTrue(SightModel.isHeadlampItem("custom:tactical_headlight"));
+        assertFalse(SightModel.isHeadlampItem("flashlight:night_vision_goggles_helmet"));
+        assertFalse(SightModel.isHeadlampItem("minecraft:iron_helmet"));
+        assertFalse(SightModel.isHeadlampItem("flashlightmod:flashlight"));
+        assertFalse(SightModel.isHeadlampItem("flashlight:battery"));
+    }
+
+    @Test
+    void lightBeamConeMathAndAmbientContrastTaperBehaveAccurately() {
+        // Beam pointing +Z from (0, 65, 0), range 24m, half-angle 25 deg
+        assertTrue(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 0, 65, 10, 24.0, 25.0), "Directly on beam axis");
+        assertTrue(SightModel.isInLightBeam(0, 65, 0, 0, 0, 5, 0, 65, 24.0, 24.0, 25.0), "Non-normalized dir & exact range");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 0, 65, 24.1, 24.0, 25.0), "Beyond range");
+        assertTrue(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 4.0, 65, 10.0, 24.0, 25.0), "Inside cone (~21.8 deg)");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 6.0, 65, 10.0, 24.0, 25.0), "Outside cone (~31 deg)");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 0, 65, -5.0, 24.0, 25.0), "Behind origin");
+        assertTrue(SightModel.isInLightBeam(0, 65, 0, 0, 1, 1, 0, 75, 10, 24.0, 20.0), "3D pitched upward beam");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 1, 1, 0, 65, 10, 24.0, 20.0), "45 deg below pitched beam");
+        assertTrue(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 0, 65, 0, 24.0, 25.0), "Target at origin");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 0, 0, 0, 65, 5, 24.0, 25.0), "Zero direction rejected");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, 0, 0, 1, 0, 65, 5, 0.0, 25.0), "Zero range rejected");
+        assertFalse(SightModel.isInLightBeam(0, 65, 0, Double.NaN, 0, 1, 0, 65, 5, 24.0, 25.0), "NaN rejected");
+
+        // Contrast factor: 1.0 at <=5, linear 1.0 -> 0.35 across 6..11, 0.0 at >=12
+        assertEquals(1.0, SightModel.beamContrastFactor(0), 1e-9);
+        assertEquals(1.0, SightModel.beamContrastFactor(5), 1e-9);
+        assertEquals(0.35, SightModel.beamContrastFactor(11), 1e-9);
+        assertEquals(0.0, SightModel.beamContrastFactor(12), 1e-9);
+        assertEquals(0.0, SightModel.beamContrastFactor(15), 1e-9);
+        double prev = SightModel.beamContrastFactor(5);
+        for (int light = 6; light <= 11; light++) {
+            double cur = SightModel.beamContrastFactor(light);
+            assertTrue(cur < prev && cur >= 0.35 - 1e-9,
+                    "Expected strict monotonic taper at ambient=" + light + ", got " + cur);
+            prev = cur;
+        }
+    }
 }

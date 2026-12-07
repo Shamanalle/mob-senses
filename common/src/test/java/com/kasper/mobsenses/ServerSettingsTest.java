@@ -433,4 +433,82 @@ class ServerSettingsTest {
         assertEquals(150.0, s.sightFovDegrees(), 1e-6);
         assertEquals(2.0, s.sightBackSenseRange(), 1e-6);
     }
+
+    @Test
+    void v180FlashlightAndVehicleSettingsPersistAutoUpgradeClampAndSync() throws Exception {
+        // Canonical aliases
+        assertEquals("flashlight_beam_enabled", ServerSettings.canonicalOptionKey("flashlight_beam"));
+        assertEquals("flashlight_beam_enabled", ServerSettings.canonicalOptionKey("beam_enabled"));
+        assertEquals("flashlight_beam_range", ServerSettings.canonicalOptionKey("beam_range"));
+        assertEquals("flashlight_beam_range", ServerSettings.canonicalOptionKey("flashlight_range"));
+        assertEquals("flashlight_beam_angle", ServerSettings.canonicalOptionKey("beam_angle"));
+        assertEquals("flashlight_beam_angle", ServerSettings.canonicalOptionKey("flashlight_cone"));
+        assertEquals("vehicle_engine_range", ServerSettings.canonicalOptionKey("vehicle_range"));
+        assertEquals("vehicle_engine_range", ServerSettings.canonicalOptionKey("engine_range"));
+
+        // Auto-upgrade legacy v1.7.0 config file while keeping existing user settings
+        Path file = dir.resolve("upgrade-170.properties");
+        Files.writeString(file, "preset=hardcore\nsight_fov_enabled=true\nsight_fov_degrees=120\nsight_back_sense_range=3\n",
+                StandardCharsets.UTF_8);
+        ServerSettings s = new ServerSettings(file);
+        s.load();
+        assertEquals(Preset.HARDCORE, s.preset());
+        assertTrue(s.sightFovEnabled());
+        assertTrue(s.flashlightBeamEnabled());
+        assertEquals(24.0, s.flashlightBeamRange(), 1e-6);
+        assertEquals(25.0, s.flashlightBeamAngle(), 1e-6);
+        assertEquals(24.0, s.vehicleEngineRange(), 1e-6);
+
+        String upgraded = Files.readString(file, StandardCharsets.UTF_8);
+        assertTrue(upgraded.contains("flashlight_beam_enabled=true"), upgraded);
+        assertTrue(upgraded.contains("flashlight_beam_range=24"), upgraded);
+        assertTrue(upgraded.contains("flashlight_beam_angle=25"), upgraded);
+        assertTrue(upgraded.contains("vehicle_engine_range=24"), upgraded);
+        assertTrue(upgraded.contains("луча фонарика"), "Russian comments for flashlight beam: " + upgraded);
+        assertTrue(upgraded.contains("шума двигателя"), "Russian comments for vehicle engine: " + upgraded);
+
+        // Bounds rejection
+        assertFalse(s.setOption("flashlight_beam_range", "-1"));
+        assertFalse(s.setOption("flashlight_beam_range", "50"));
+        assertFalse(s.setOption("flashlight_beam_angle", "4"));
+        assertFalse(s.setOption("flashlight_beam_angle", "65"));
+        assertFalse(s.setOption("vehicle_engine_range", "-1"));
+        assertFalse(s.setOption("vehicle_engine_range", "130"));
+
+        // Valid updates including boundaries & aliases
+        assertTrue(s.setOption("flashlight_beam", "false"));
+        assertTrue(s.setOption("beam_range", "48"));
+        assertTrue(s.setOption("beam_angle", "10"));
+        assertTrue(s.setOption("vehicle_range", "64"));
+        s.save();
+
+        ServerSettings reloaded = new ServerSettings(file);
+        reloaded.load();
+        assertFalse(reloaded.flashlightBeamEnabled());
+        assertEquals(48.0, reloaded.flashlightBeamRange(), 1e-6);
+        assertEquals(10.0, reloaded.flashlightBeamAngle(), 1e-6);
+        assertEquals(64.0, reloaded.vehicleEngineRange(), 1e-6);
+
+        // Categories include new keys
+        assertTrue(ServerSettings.categoryKeys("flashlight").contains("flashlight_beam_range"));
+        assertTrue(ServerSettings.categoryKeys("sight").contains("flashlight_beam_angle"));
+        assertTrue(ServerSettings.categoryKeys("vehicles").contains("vehicle_engine_range"));
+        assertTrue(ServerSettings.categoryKeys("sounds").contains("vehicle_engine_range"));
+
+        // Wire state sync
+        java.util.Properties wire = new java.util.Properties();
+        reloaded.writeState(wire, "minecraft:overworld");
+        ServerSettings clientCopy = new ServerSettings(null);
+        clientCopy.readState(wire);
+        assertFalse(clientCopy.flashlightBeamEnabled());
+        assertEquals(48.0, clientCopy.flashlightBeamRange(), 1e-6);
+        assertEquals(10.0, clientCopy.flashlightBeamAngle(), 1e-6);
+        assertEquals(64.0, clientCopy.vehicleEngineRange(), 1e-6);
+
+        reloaded.resetAll();
+        assertTrue(reloaded.flashlightBeamEnabled());
+        assertEquals(24.0, reloaded.flashlightBeamRange(), 1e-6);
+        assertEquals(25.0, reloaded.flashlightBeamAngle(), 1e-6);
+        assertEquals(24.0, reloaded.vehicleEngineRange(), 1e-6);
+    }
 }

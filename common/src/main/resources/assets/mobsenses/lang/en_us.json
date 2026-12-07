@@ -223,5 +223,13 @@
   "gui.mobsenses.sight.fov_degrees": "FOV Angle",
   "gui.mobsenses.sight.fov_degrees.tip": "Total horizontal vision cone width in degrees when Directional FOV is enabled (60°–360°, 150° default).",
   "gui.mobsenses.sight.back_sense_range": "Back Sense",
-  "gui.mobsenses.sight.back_sense_range.tip": "Close-range sixth-sense radius behind a mob's back where sneaking too tightly still gives you away (0 m = pure blind spot)."
+  "gui.mobsenses.sight.back_sense_range.tip": "Close-range sixth-sense radius behind a mob's back where sneaking too tightly still gives you away (0 m = pure blind spot).",
+  "gui.mobsenses.hearing.vehicle_engine_range": "Vehicle Engine Range",
+  "gui.mobsenses.hearing.vehicle_engine_range.tip": "Baseline audible radius in blocks for motorized vehicle engines (0 = disabled; scales by tier from electric to aircraft).",
+  "gui.mobsenses.sight.flashlight_beam": "Flashlight Beam",
+  "gui.mobsenses.sight.flashlight_beam.tip": "Shining an active flashlight or headlamp cone onto mobs in darkness alerts them along unobstructed sightlines.",
+  "gui.mobsenses.sight.flashlight_beam_range": "Beam Range",
+  "gui.mobsenses.sight.flashlight_beam_range.tip": "Maximum directional flashlight beam detection range in blocks (0–48 m, 24 m default).",
+  "gui.mobsenses.sight.flashlight_beam_angle": "Beam Cone Half-Angle",
+  "gui.mobsenses.sight.flashlight_beam_angle.tip": "Maximum half-angle of the directional flashlight detection cone in degrees (5°–60°, 25° default)."
 }
