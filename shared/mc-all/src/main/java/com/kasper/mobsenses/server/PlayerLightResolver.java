@@ -302,28 +302,24 @@ public final class PlayerLightResolver {
     private static final class GunFlashlightClient {
         private static final Field INSTANCE_FIELD;
         private static final Field LIT_FIELD;
-        private static final Field SCOPED_FIELD;
         private static final Field ANGLE_FIELD;
         private static final Method EFF_MODE_METHOD;
 
         static {
             Field instanceField = null;
             Field litField = null;
-            Field scopedField = null;
             Field angleField = null;
             Method effModeMethod = null;
             try {
                 Class<?> cls = Class.forName("com.gunflashlight.ClientEvents");
                 instanceField = findDeclaredField(cls, "INSTANCE");
                 litField = findDeclaredField(cls, "lit");
-                scopedField = findDeclaredField(cls, "scoped");
                 angleField = findDeclaredField(cls, "angle");
                 effModeMethod = findDeclaredMethod(cls, "effMode");
             } catch (Throwable ignored) {
             }
             INSTANCE_FIELD = instanceField;
             LIT_FIELD = litField;
-            SCOPED_FIELD = scopedField;
             ANGLE_FIELD = angleField;
             EFF_MODE_METHOD = effModeMethod;
         }
@@ -338,8 +334,7 @@ public final class PlayerLightResolver {
                     return ActiveLight.NONE;
                 }
                 boolean lit = LIT_FIELD.getBoolean(inst);
-                boolean scoped = SCOPED_FIELD != null && SCOPED_FIELD.getBoolean(inst);
-                if (!lit || scoped) {
+                if (!lit) {
                     return ActiveLight.NONE;
                 }
                 Object modeObj = EFF_MODE_METHOD.invoke(inst);

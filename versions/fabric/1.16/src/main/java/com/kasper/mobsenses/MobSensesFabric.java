@@ -179,7 +179,7 @@ public final class MobSensesFabric implements net.fabricmc.api.ModInitializer {
                 continue;
             }
             boolean swimming = player.isSwimming();
-            if ((swimming || (onGround && !player.isShiftKeyDown())) && horizSq >= 3.24) {
+            if ((swimming || onGround) && horizSq >= 3.24) {
                 LAST_STEP.put(uid, pos);
                 BlockPos below = new BlockPos(pos.x, pos.y - 0.2, pos.z);
                 ServerLevel level = player.getLevel();

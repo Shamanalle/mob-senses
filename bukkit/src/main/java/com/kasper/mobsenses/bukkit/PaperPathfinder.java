@@ -69,7 +69,7 @@ public final class PaperPathfinder {
 
     public static boolean moveTo(Plugin plugin, Mob mob, Location target, double speed,
                                  boolean bypassCooldown, boolean forceRetarget) {
-        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null) {
+        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null || mob.isInsideVehicle()) {
             return false;
         }
         Pathfinder pathfinder = mob.getPathfinder();
@@ -202,6 +202,9 @@ public final class PaperPathfinder {
         }
 
         boolean trigger(Location nextTarget, double nextSpeed, boolean bypassCooldown, boolean forceRetarget) {
+            if (mob.isInsideVehicle()) {
+                return false;
+            }
             long now = System.currentTimeMillis();
             long cooldown = MobSenses.settings().alertCooldownMs();
             Location mobLoc = mob.getLocation();
@@ -256,6 +259,9 @@ public final class PaperPathfinder {
         }
 
         boolean startSuspicion(Location nextTarget) {
+            if (mob.isInsideVehicle()) {
+                return false;
+            }
             long now = System.currentTimeMillis();
             if ((ticksRemaining > 0 && this.suspicionTicks == 0) || now < this.suspiciousUntilMs) {
                 this.suspicionTicks = 0;

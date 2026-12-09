@@ -2,10 +2,21 @@ package com.kasper.mobsenses.server;
 
 import com.kasper.mobsenses.MobSenses;
 import com.kasper.mobsenses.TacticalTargets;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.player.Player;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -35,6 +46,18 @@ public final class InvestigateGoal extends Goal {
     private static final Field GOAL_SELECTOR_FIELD = findGoalSelectorField(0);
     private static final Field TARGET_SELECTOR_FIELD = findGoalSelectorField(1);
     private static final Field AVAILABLE_GOALS_FIELD = findAvailableGoalsField();
+    private static final Field LOOK_AT_PLAYER_TARGET_FIELD = findLookAtPlayerTargetField();
+    private static final MemoryModuleType<?> NEAREST_VISIBLE_ATTACKABLE_PLAYER_MEM = findMemoryModuleType(
+            "NEAREST_VISIBLE_ATTACKABLE_PLAYER",
+            "NEAREST_VISIBLE_TARGETABLE_PLAYER",
+            "field_22354",
+            "f_148206_",
+            "field_234102_l_");
+    private static final MemoryModuleType<?> NEAREST_TARGETABLE_PLAYER_NO_GOLD_MEM = findMemoryModuleType(
+            "NEAREST_TARGETABLE_PLAYER_NOT_WEARING_GOLD",
+            "field_22342",
+            "f_26345_",
+            "field_234088_V_");
     private static final Map<Mob, InvestigateGoal> GOALS = Collections.synchronizedMap(new WeakHashMap<>());
 
     private final Mob mob;
@@ -77,7 +100,7 @@ public final class InvestigateGoal extends Goal {
      */
     public static boolean alert(Mob mob, double x, double y, double z, double speed,
                                 boolean bypassCooldown, boolean forceRetarget) {
-        if (mob == null || !mob.isAlive() || mob.isNoAi() || mob.getTarget() != null) {
+        if (mob == null || !mob.isAlive() || mob.isNoAi() || mob.isPassenger() || hasCombatTarget(mob)) {
             return false;
         }
         InvestigateGoal goal = getOrInstall(mob);
@@ -85,6 +108,7 @@ public final class InvestigateGoal extends Goal {
             // Fallback if goalSelector reflection fails: issue a direct or stepped navigation moveTo
             moveTowards(mob, x, y, z, speed);
             mob.getLookControl().setLookAt(x, y + 0.5, z);
+            applyBrainInvestigation(mob, x, y, z, speed, MAX_INVESTIGATE_TICKS, true);
             return true;
         }
         return goal.triggerNow(x, y, z, speed, bypassCooldown, forceRetarget);
@@ -96,7 +120,7 @@ public final class InvestigateGoal extends Goal {
      * escalates to Stage-2 full investigation.
      */
     public static boolean makeSuspicious(Mob mob, double x, double y, double z) {
-        if (mob == null || !mob.isAlive() || mob.isNoAi() || mob.getTarget() != null) {
+        if (mob == null || !mob.isAlive() || mob.isNoAi() || mob.isPassenger() || hasCombatTarget(mob)) {
             return false;
         }
         InvestigateGoal goal = getOrInstall(mob);
@@ -193,9 +217,10 @@ public final class InvestigateGoal extends Goal {
         this.suspicionTicks = 0;
         this.suspiciousUntilMs = 0L;
         this.repathCooldown = 0;
-        if (mob.getTarget() == null) {
+        if (!hasCombatTarget(mob)) {
             moveTowards(mob, x, y, z, nextSpeed);
             mob.getLookControl().setLookAt(x, y + 0.5, z);
+            applyBrainInvestigation(mob, x, y, z, nextSpeed, this.ticksRemaining, true);
         }
         return true;
     }
@@ -218,6 +243,7 @@ public final class InvestigateGoal extends Goal {
         this.suspiciousUntilMs = now + SUSPICION_WINDOW_MS;
         mob.getNavigation().stop();
         mob.getLookControl().setLookAt(x, y + 0.5, z);
+        applyBrainInvestigation(mob, x, y, z, 0.0, SUSPICION_PAUSE_TICKS, false);
         try {
             mob.playAmbientSound();
         } catch (Throwable ignored) {
@@ -226,20 +252,20 @@ public final class InvestigateGoal extends Goal {
     }
 
     public boolean isSuspicious() {
-        return suspicionTicks > 0 && ticksRemaining > 0 && mob.getTarget() == null;
+        return suspicionTicks > 0 && ticksRemaining > 0 && !mob.isPassenger() && !hasCombatTarget(mob);
     }
 
     public boolean isInvestigating() {
-        return ticksRemaining > 0 && mob.getTarget() == null;
+        return ticksRemaining > 0 && !mob.isPassenger() && !hasCombatTarget(mob);
     }
 
     /** Whether {@code mob} currently has an active {@link InvestigateGoal} task steering it. */
     public static boolean isActivelyControlling(Mob mob) {
-        if (mob == null) {
+        if (mob == null || mob.isPassenger()) {
             return false;
         }
         InvestigateGoal goal = GOALS.get(mob);
-        return goal != null && goal.ticksRemaining > 0 && mob.getTarget() == null;
+        return goal != null && goal.ticksRemaining > 0 && !hasCombatTarget(mob);
     }
 
     public double targetX() {
@@ -256,12 +282,12 @@ public final class InvestigateGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        return ticksRemaining > 0 && mob.getTarget() == null && !mob.isPassenger();
+        return ticksRemaining > 0 && !hasCombatTarget(mob) && !mob.isPassenger();
     }
 
     @Override
     public boolean canContinueToUse() {
-        return ticksRemaining > 0 && mob.getTarget() == null && !mob.isPassenger();
+        return ticksRemaining > 0 && !hasCombatTarget(mob) && !mob.isPassenger();
     }
 
     @Override
@@ -282,7 +308,7 @@ public final class InvestigateGoal extends Goal {
         lookTicks = 0;
         suspicionTicks = 0;
         priorityUntilMs = 0L;
-        if (mob.getTarget() == null) {
+        if (!hasCombatTarget(mob)) {
             mob.getNavigation().stop();
         }
     }
@@ -328,10 +354,20 @@ public final class InvestigateGoal extends Goal {
     }
 
     /**
-     * Clears {@code mob}'s active combat target and stops any running target-selector goals (so vanilla
-     * {@code TargetGoal#targetMob} does not re-lock onto the player on the very next tick).
+     * Clears {@code mob}'s active combat target, stops running target-selector goals and player
+     * stare goals, erases Brain combat/vision memories safely, and resets SEM synced combat state.
      */
     public static void clearCombatTarget(Mob mob, boolean clearLastHurt) {
+        clearCombatTarget(mob, clearLastHurt, null);
+    }
+
+    /**
+     * Clears {@code mob}'s active combat target against {@code hiddenTarget} (or any player when
+     * {@code hiddenTarget == null}), stops running target-selector goals and matching
+     * {@link LookAtPlayerGoal} instances, safely erases Brain target/vision memories, and resets
+     * SEM synced combat state.
+     */
+    public static void clearCombatTarget(Mob mob, boolean clearLastHurt, Entity hiddenTarget) {
         if (mob == null) {
             return;
         }
@@ -340,23 +376,197 @@ public final class InvestigateGoal extends Goal {
             mob.setLastHurtByMob(null);
         }
         GoalSelector targetSel = targetSelector(mob);
-        if (targetSel == null || AVAILABLE_GOALS_FIELD == null) {
-            return;
+        if (targetSel != null && AVAILABLE_GOALS_FIELD != null) {
+            try {
+                Object raw = AVAILABLE_GOALS_FIELD.get(targetSel);
+                if (raw instanceof Set<?>) {
+                    for (Object entry : (Set<?>) raw) {
+                        if (entry instanceof WrappedGoal) {
+                            WrappedGoal wg = (WrappedGoal) entry;
+                            if (wg.isRunning()) {
+                                wg.stop();
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
         }
+        eraseBrainCombatMemories(mob, clearLastHurt);
+        stopLookAtPlayer(mob, hiddenTarget);
+        SemCompat.clearCombatState(mob);
+    }
+
+    /**
+     * Stops any currently running {@link LookAtPlayerGoal} in {@code mob}'s {@code goalSelector}
+     * that is staring at {@code hiddenTarget} (or any {@link Player} when {@code hiddenTarget == null}).
+     */
+    public static boolean stopLookAtPlayer(Mob mob, Entity hiddenTarget) {
+        if (mob == null || AVAILABLE_GOALS_FIELD == null) {
+            return false;
+        }
+        GoalSelector goalSel = goalSelector(mob);
+        if (goalSel == null) {
+            return false;
+        }
+        boolean stopped = false;
         try {
-            Object raw = AVAILABLE_GOALS_FIELD.get(targetSel);
+            Object raw = AVAILABLE_GOALS_FIELD.get(goalSel);
             if (raw instanceof Set<?>) {
                 for (Object entry : (Set<?>) raw) {
-                    if (entry instanceof WrappedGoal) {
-                        WrappedGoal wg = (WrappedGoal) entry;
-                        if (wg.isRunning()) {
-                            wg.stop();
+                    if (!(entry instanceof WrappedGoal)) {
+                        continue;
+                    }
+                    WrappedGoal wg = (WrappedGoal) entry;
+                    if (!wg.isRunning()) {
+                        continue;
+                    }
+                    Goal inner = wg.getGoal();
+                    if (!(inner instanceof LookAtPlayerGoal)) {
+                        continue;
+                    }
+                    boolean matches = true;
+                    if (LOOK_AT_PLAYER_TARGET_FIELD != null) {
+                        Object looked = LOOK_AT_PLAYER_TARGET_FIELD.get(inner);
+                        if (hiddenTarget != null) {
+                            matches = (looked == hiddenTarget);
+                        } else {
+                            matches = (looked instanceof Player);
                         }
+                    }
+                    if (matches) {
+                        wg.stop();
+                        if (LOOK_AT_PLAYER_TARGET_FIELD != null) {
+                            LOOK_AT_PLAYER_TARGET_FIELD.set(inner, null);
+                        }
+                        stopped = true;
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
+        return stopped;
+    }
+
+    /**
+     * Returns {@code mob}'s effective combat target, checking {@link Mob#getTarget()} first and
+     * falling back to {@link MemoryModuleType#ATTACK_TARGET} in {@link Mob#getBrain()} (needed for
+     * Brain-driven mobs such as Hoglins and Zoglins that do not override {@code getTarget()}).
+     */
+    public static LivingEntity combatTarget(Mob mob) {
+        if (mob == null) {
+            return null;
+        }
+        LivingEntity direct = mob.getTarget();
+        if (direct != null) {
+            return direct;
+        }
+        try {
+            Brain<?> brain = mob.getBrain();
+            if (brain != null && brain.hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) {
+                return brain.getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean hasCombatTarget(Mob mob) {
+        return combatTarget(mob) != null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void eraseBrainCombatMemories(Mob mob, boolean clearLastHurt) {
+        try {
+            Brain<?> brain = mob.getBrain();
+            if (brain == null) {
+                return;
+            }
+            brain.eraseMemory(MemoryModuleType.ATTACK_TARGET);
+            brain.eraseMemory(MemoryModuleType.ANGRY_AT);
+            brain.eraseMemory(MemoryModuleType.NEAREST_VISIBLE_PLAYER);
+            if (NEAREST_VISIBLE_ATTACKABLE_PLAYER_MEM != null) {
+                brain.eraseMemory((MemoryModuleType) NEAREST_VISIBLE_ATTACKABLE_PLAYER_MEM);
+            }
+            if (NEAREST_TARGETABLE_PLAYER_NO_GOLD_MEM != null) {
+                brain.eraseMemory((MemoryModuleType) NEAREST_TARGETABLE_PLAYER_NO_GOLD_MEM);
+            }
+            if (brain.hasMemoryValue(MemoryModuleType.LOOK_TARGET) && !isActivelyControlling(mob)) {
+                brain.eraseMemory(MemoryModuleType.LOOK_TARGET);
+            }
+            if (clearLastHurt) {
+                brain.eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void applyBrainInvestigation(
+            Mob mob, double x, double y, double z, double speed, int ticks, boolean walk) {
+        try {
+            Brain<?> brain = mob.getBrain();
+            if (brain == null) {
+                return;
+            }
+            boolean hasLook = brain.checkMemory(MemoryModuleType.LOOK_TARGET, MemoryStatus.REGISTERED);
+            boolean hasWalk = brain.checkMemory(MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED);
+            if (!hasLook && !hasWalk) {
+                return;
+            }
+            BlockPos targetPos = new BlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
+            if (hasLook) {
+                long lookExpiry = Math.max(20L, Math.min(ticks, 160));
+                brain.setMemoryWithExpiry(MemoryModuleType.LOOK_TARGET, new BlockPosTracker(targetPos), lookExpiry);
+            }
+            if (hasWalk) {
+                if (walk) {
+                    long walkExpiry = Math.max(40L, Math.min(ticks, 200));
+                    brain.setMemoryWithExpiry(
+                            MemoryModuleType.WALK_TARGET,
+                            new WalkTarget(targetPos, (float) Math.max(0.5, speed), 2),
+                            walkExpiry);
+                } else {
+                    brain.eraseMemory(MemoryModuleType.WALK_TARGET);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Field findLookAtPlayerTargetField() {
+        try {
+            for (Field f : LookAtPlayerGoal.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) && f.getType() == Entity.class) {
+                    if (!Modifier.isPublic(f.getModifiers())) {
+                        f.setAccessible(true);
+                    }
+                    return f;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static MemoryModuleType<?> findMemoryModuleType(String... names) {
+        for (String name : names) {
+            try {
+                Field f = MemoryModuleType.class.getDeclaredField(name);
+                if (!Modifier.isStatic(f.getModifiers())
+                        || !MemoryModuleType.class.isAssignableFrom(f.getType())) {
+                    continue;
+                }
+                if (!Modifier.isPublic(f.getModifiers())) {
+                    f.setAccessible(true);
+                }
+                Object val = f.get(null);
+                if (val instanceof MemoryModuleType<?>) {
+                    return (MemoryModuleType<?>) val;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     private static GoalSelector goalSelector(Mob mob) {

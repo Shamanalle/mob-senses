@@ -16,21 +16,25 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -71,9 +75,31 @@ public final class ServerHearing {
     private static final Map<Integer, Integer> LAST_HURT_STAMP = new ConcurrentHashMap<>();
     private static final Map<Integer, PursuitStamp> LEGITIMATE_PURSUIT = new ConcurrentHashMap<>();
     private static final Map<Integer, Long> LAST_VEHICLE_HORN_MS = new ConcurrentHashMap<>();
+    private static final Map<UUID, CachedSight> PLAYER_SIGHT_CACHE = new ConcurrentHashMap<>();
     private static int cleanupCounter;
     private static final Method ITEM_GET_TAG;
     private static final Method ITEM_GET_COMPONENTS;
+    private static final Method ITEM_GET_ENCHANTMENTS;
+    private static final Method ITEM_GET_ENCHANTMENT_TAGS;
+    private static final Method ENTITY_LEVEL_METHOD = findZeroArgMethod(
+            new Class<?>[]{Entity.class},
+            Level.class,
+            true,
+            new String[]{"level", "method_37908", "m_9236_", "getCommandSenderWorld", "method_5770", "m_20193_", "func_130014_f_"});
+    private static final Field ENTITY_LEVEL_FIELD = findFieldByType(Entity.class, Level.class);
+    private static final Method PLAYER_GET_INVENTORY = findZeroArgMethod(
+            new Class<?>[]{Player.class},
+            Inventory.class,
+            true,
+            new String[]{"getInventory", "method_31548", "m_150109_"});
+    private static final Field PLAYER_INVENTORY_FIELD = findFieldByType(Player.class, Inventory.class);
+    private static final Method INVENTORY_GET_SELECTED_SLOT = findZeroArgMethod(
+            new Class<?>[]{Inventory.class},
+            int.class,
+            false,
+            new String[]{"getSelectedSlot", "method_67532"});
+    private static final Field INVENTORY_SELECTED_FIELD = findIntFieldByNames(
+            Inventory.class, "selected", "field_7545", "f_35977_", "field_70461_c");
     private static final Method PLAYER_IS_CREATIVE = findZeroArgMethod(
             new Class<?>[]{Player.class, ServerPlayer.class},
             boolean.class,
@@ -107,6 +133,30 @@ public final class ServerHearing {
         PursuitStamp(UUID playerId, long atMs) {
             this.playerId = playerId;
             this.atMs = atMs;
+        }
+    }
+
+    private static final class CachedSight {
+        final long serverTick;
+        final int playerTick;
+        final Preset preset;
+        final double baseSight;
+        final double effectiveSight;
+        final boolean inArmoredCabin;
+
+        CachedSight(
+                long serverTick,
+                int playerTick,
+                Preset preset,
+                double baseSight,
+                double effectiveSight,
+                boolean inArmoredCabin) {
+            this.serverTick = serverTick;
+            this.playerTick = playerTick;
+            this.preset = preset;
+            this.baseSight = baseSight;
+            this.effectiveSight = effectiveSight;
+            this.inArmoredCabin = inArmoredCabin;
         }
     }
 
@@ -195,6 +245,171 @@ public final class ServerHearing {
         return assignable ? expected.isAssignableFrom(actual) : actual == expected;
     }
 
+    private static Field findFieldByType(Class<?> owner, Class<?> fieldType) {
+        if (owner == null || fieldType == null) {
+            return null;
+        }
+        for (Class<?> c = owner; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                for (Field f : c.getDeclaredFields()) {
+                    if (!Modifier.isStatic(f.getModifiers()) && f.getType() == fieldType) {
+                        if (!Modifier.isPublic(f.getModifiers())) {
+                            f.setAccessible(true);
+                        }
+                        return f;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Field findIntFieldByNames(Class<?> owner, String... names) {
+        if (owner == null || names == null) {
+            return null;
+        }
+        for (String name : names) {
+            for (Class<?> c = owner; c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    Field f = c.getDeclaredField(name);
+                    if (!Modifier.isStatic(f.getModifiers()) && f.getType() == int.class) {
+                        if (!Modifier.isPublic(f.getModifiers())) {
+                            f.setAccessible(true);
+                        }
+                        return f;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Level entityLevel(Entity entity) {
+        if (entity == null) {
+            return null;
+        }
+        if (ENTITY_LEVEL_METHOD != null) {
+            try {
+                Object res = ENTITY_LEVEL_METHOD.invoke(entity);
+                if (res instanceof Level) {
+                    return (Level) res;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (ENTITY_LEVEL_FIELD != null) {
+            try {
+                Object res = ENTITY_LEVEL_FIELD.get(entity);
+                if (res instanceof Level) {
+                    return (Level) res;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Cross-version safe hotbar slot index ({@code 0..8}) for {@code player}, or {@code -1} if
+     * unavailable. Works across MC {@code 1.16.5-26.x} ({@code Player.inventory} vs
+     * {@code getInventory()}, {@code Inventory.selected} vs {@code getSelectedSlot()}).
+     */
+    public static int selectedHotbarSlot(Player player) {
+        if (player == null) {
+            return -1;
+        }
+        Inventory inv = null;
+        if (PLAYER_GET_INVENTORY != null) {
+            try {
+                Object res = PLAYER_GET_INVENTORY.invoke(player);
+                if (res instanceof Inventory) {
+                    inv = (Inventory) res;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (inv == null && PLAYER_INVENTORY_FIELD != null) {
+            try {
+                Object res = PLAYER_INVENTORY_FIELD.get(player);
+                if (res instanceof Inventory) {
+                    inv = (Inventory) res;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (inv == null) {
+            return -1;
+        }
+        if (INVENTORY_GET_SELECTED_SLOT != null) {
+            try {
+                Object res = INVENTORY_GET_SELECTED_SLOT.invoke(inv);
+                if (res instanceof Number) {
+                    return ((Number) res).intValue();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (INVENTORY_SELECTED_FIELD != null) {
+            try {
+                return INVENTORY_SELECTED_FIELD.getInt(inv);
+            } catch (Throwable ignored) {
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Unified crawling / prone detector across vanilla 1-block crawl, TaCZ, GoProne, ParCool,
+     * Personality, and Fewizz's Crawl mod without false positives on shrunk standing players.
+     */
+    public static boolean isCrawling(Player player) {
+        if (player == null
+                || player.isInWater()
+                || player.isSwimming()
+                || player.isInLava()
+                || player.isSleeping()
+                || player.isFallFlying()
+                || player.isPassenger()) {
+            return false;
+        }
+        if (player.isVisuallyCrawling()) {
+            return true;
+        }
+        Pose pose = player.getPose();
+        if (pose != null) {
+            String poseName = pose.name();
+            if ("CRAWLING".equals(poseName) || "PRONE".equals(poseName)) {
+                return true;
+            }
+        }
+        if (!player.isCrouching()) {
+            float width = player.getBbWidth();
+            float height = player.getBbHeight();
+            if (width > 0.0F && height > 0.0F && height <= width * 1.15F) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code mob}'s active combat target, checking {@link Mob#getTarget()} first and
+     * falling back to {@code Brain.ATTACK_TARGET} for Brain-driven mobs (Hoglin/Zoglin/Piglin/Breeze).
+     */
+    public static LivingEntity getCombatTarget(Mob mob) {
+        return InvestigateGoal.combatTarget(mob);
+    }
+
+    /** Outdoor-gated weather muffling multiplier at {@code pos} (returns {@code 1.0} indoors/underground/dry biomes). */
+    public static double weatherMultiplierAt(Level level, BlockPos pos, ServerSettings cfg) {
+        if (cfg == null || !BlockAcoustics.isWeatherExposed(level, pos)) {
+            return 1.0;
+        }
+        return cfg.weatherMultiplier(level.isRaining(), level.isThundering());
+    }
+
     private static boolean isCreativePlayer(Player player) {
         if (player == null || PLAYER_IS_CREATIVE == null) {
             return false;
@@ -223,6 +438,8 @@ public final class ServerHearing {
         Arrays.fill(RECENT_BULLET_IDS, -1);
         java.lang.reflect.Method getTag = null;
         java.lang.reflect.Method getComponents = null;
+        java.lang.reflect.Method getEnchantments = null;
+        java.lang.reflect.Method getEnchantmentTags = null;
         for (java.lang.reflect.Method m : ItemStack.class.getMethods()) {
             if (m.getParameterCount() != 0) {
                 continue;
@@ -233,10 +450,17 @@ public final class ServerHearing {
                 getTag = m;
             } else if ("getComponents".equals(name) || "method_57353".equals(name)) {
                 getComponents = m;
+            } else if ("getEnchantments".equals(name) || "method_58657".equals(name)) {
+                getEnchantments = m;
+            } else if ("getEnchantmentTags".equals(name) || "method_7921".equals(name)
+                    || "m_41785_".equals(name) || "func_77986_q".equals(name)) {
+                getEnchantmentTags = m;
             }
         }
         ITEM_GET_TAG = getTag;
         ITEM_GET_COMPONENTS = getComponents;
+        ITEM_GET_ENCHANTMENTS = getEnchantments;
+        ITEM_GET_ENCHANTMENT_TAGS = getEnchantmentTags;
     }
 
     private static final Set<String> DEFAULT_LISTENERS = new HashSet<>(Arrays.asList(
@@ -282,6 +506,7 @@ public final class ServerHearing {
         LAST_HURT_STAMP.clear();
         LEGITIMATE_PURSUIT.clear();
         LAST_VEHICLE_HORN_MS.clear();
+        PLAYER_SIGHT_CACHE.clear();
         SbwVehicleCompat.clearServerState();
     }
 
@@ -324,16 +549,19 @@ public final class ServerHearing {
 
             NoiseModel.Posture posture = NoiseModel.Posture.WALKING;
             if (player != null) {
-                if (player.isShiftKeyDown() || player.isCrouching()) {
+                if (isCrawling(player)) {
+                    posture = NoiseModel.Posture.CRAWLING;
+                } else if (player.isShiftKeyDown() || player.isCrouching()) {
                     posture = NoiseModel.Posture.SNEAKING;
                 } else if (player.isSprinting()) {
                     posture = NoiseModel.Posture.SPRINTING;
                 }
             }
 
-            BlockPos eventPos = new BlockPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+            BlockPos eventPos = new BlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
             BlockState surface = affectedState;
-            if (surface == null || surface.isAir()) {
+            if (surface == null || surface.isAir()
+                    || (kind == NoiseModel.Kind.STEP && BlockAcoustics.isPassableNonFloor(level, eventPos, surface))) {
                 BlockPos surfacePos = BlockAcoustics.blockUnderEvent(level, eventPos);
                 surface = level.getBlockState(surfacePos);
             }
@@ -351,7 +579,7 @@ public final class ServerHearing {
                     contextId = itemId(firearm) + " " + itemTagSummary(firearm);
                 }
             }
-            double envMult = MobSenses.settings().weatherMultiplier(level.isRaining(), level.isThundering());
+            double envMult = weatherMultiplierAt(level, eventPos, MobSenses.settings());
             if (kind == NoiseModel.Kind.STEP && hasStealthEnchant(player)) {
                 envMult *= Math.max(0.0, 1.0 - MobSenses.settings().featherFallingMuffling());
             }
@@ -398,6 +626,13 @@ public final class ServerHearing {
                 }
                 if (!LAST_VEHICLE_HORN_MS.isEmpty()) {
                     LAST_VEHICLE_HORN_MS.entrySet().removeIf(e -> (nowCleanup - e.getValue()) > 10_000L);
+                }
+                if (!PLAYER_SIGHT_CACHE.isEmpty()) {
+                    for (java.util.UUID id : new ArrayList<>(PLAYER_SIGHT_CACHE.keySet())) {
+                        if (server.getPlayerList().getPlayer(id) == null) {
+                            PLAYER_SIGHT_CACHE.remove(id);
+                        }
+                    }
                 }
                 if (LAST_HURT_STAMP.size() > 512) {
                     LAST_HURT_STAMP.clear();
@@ -475,6 +710,14 @@ public final class ServerHearing {
         for (NoiseCoalescer.Alerted<Mob> alerted : alertedList) {
             Mob mob = alerted.mob();
             NoiseCoalescer.CoalescedNoise noise = alerted.noise();
+            Player noisePlayer = null;
+            if (SemCompat.isSemUnit(mob)) {
+                noisePlayer = level.getNearestPlayer(noise.x(), noise.y(), noise.z(), 8.0,
+                        e -> e instanceof Player && !e.isSpectator());
+                if (!isHostileListenerFor(mob, noisePlayer)) {
+                    continue;
+                }
+            }
             double speed = TacticalTargets.isUrgentEvent(noise.kind(), noise.eventId()) ? urgentSpeed : normalSpeed;
             TacticalTargets.Point3 safeGoal = TacticalTargets.resolveSafeGoal(
                     hazardWorld, safeFilter, noise.x(), noise.y(), noise.z(),
@@ -487,7 +730,7 @@ public final class ServerHearing {
                     alerted.audibleRange(), suspicionOn)
                     && InvestigateGoal.makeSuspicious(mob, safeGoal.x(), safeGoal.y(), safeGoal.z())) {
                 MobSenses.alerted().record(now);
-                notifyPlayersNearAlert(level, mob.getX(), mob.getY(), mob.getZ(),
+                notifyPlayersNearAlert(level, mob, mob.getX(), mob.getY(), mob.getZ(),
                         StealthHudState.ALERT_SUSPICIOUS, now);
                 if (MobSenses.debug()) {
                     ParticleSender.sendHearingTrace(
@@ -498,8 +741,13 @@ public final class ServerHearing {
             }
             boolean lure = TacticalTargets.isIntentionalLure(noise.eventId());
             if (InvestigateGoal.alert(mob, safeGoal.x(), safeGoal.y(), safeGoal.z(), speed, false, lure)) {
+                if (SemCompat.isSemUnit(mob)
+                        && (noise.kind() == NoiseModel.Kind.GUNSHOT
+                        || noise.kind() == NoiseModel.Kind.EXPLOSION)) {
+                    SemCompat.notifyCombatNoise(mob, safeGoal.x(), safeGoal.y(), safeGoal.z());
+                }
                 MobSenses.alerted().record(now);
-                notifyPlayersNearAlert(level, mob.getX(), mob.getY(), mob.getZ(),
+                notifyPlayersNearAlert(level, mob, mob.getX(), mob.getY(), mob.getZ(),
                         StealthHudState.ALERT_SEARCHING, now);
                 if (MobSenses.debug()) {
                     ParticleSender.sendHearingTrace(
@@ -507,7 +755,7 @@ public final class ServerHearing {
                             noise.x(), noise.y(), noise.z(),
                             mob.getX(), mob.getEyeY(), mob.getZ());
                 }
-                rallyHordeAround(level, mob, safeGoal.x(), safeGoal.y(), safeGoal.z(), speed,
+                rallyHordeAround(level, mob, noisePlayer, safeGoal.x(), safeGoal.y(), safeGoal.z(), speed,
                         false, now, hazardWorld, safeFilter);
             }
         }
@@ -533,10 +781,28 @@ public final class ServerHearing {
     }
 
     private static double effectiveSightRangeFor(ServerLevel level, Player player, Preset preset, double baseSight) {
+        return getOrComputeSight(level, player, preset, baseSight).effectiveSight;
+    }
+
+    private static CachedSight getOrComputeSight(ServerLevel level, Player player, Preset preset, double baseSight) {
+        long tick = serverTickCounter;
+        int playerTick = player.tickCount;
+        UUID uuid = player.getUUID();
+        CachedSight cached = PLAYER_SIGHT_CACHE.get(uuid);
+        if (cached != null
+                && cached.serverTick == tick
+                && cached.playerTick == playerTick
+                && cached.preset == preset
+                && Math.abs(cached.baseSight - baseSight) < 1.0e-6) {
+            return cached;
+        }
         ServerSettings cfg = MobSenses.settings();
         boolean inArmoredCabin = SbwVehicleCompat.isOpaqueArmoredSeat(player.getVehicle(), player);
         int heldLight = PlayerLightResolver.resolve(player, cfg).heldLight();
-        return effectiveSightRangeFor(level, player, preset, baseSight, heldLight, inArmoredCabin);
+        double effectiveSight = effectiveSightRangeFor(level, player, preset, baseSight, heldLight, inArmoredCabin);
+        CachedSight fresh = new CachedSight(tick, playerTick, preset, baseSight, effectiveSight, inArmoredCabin);
+        PLAYER_SIGHT_CACHE.put(uuid, fresh);
+        return fresh;
     }
 
     private static double effectiveSightRangeFor(
@@ -546,13 +812,14 @@ public final class ServerHearing {
             double baseSight,
             int heldLight,
             boolean inArmoredCabin) {
-        BlockPos feetPos = player.blockPosition();
-        int blockLight = level.getBrightness(LightLayer.BLOCK, feetPos);
-        int skyLight = Math.max(0, level.getBrightness(LightLayer.SKY, feetPos) - level.getSkyDarken());
-        boolean sneaking = player.isShiftKeyDown() || player.isCrouching();
-        boolean sprinting = player.isSprinting();
+        int[] ambient = BlockAcoustics.sampleAmbientLight(level, player);
+        int blockLight = ambient[0];
+        int skyLight = ambient[1];
+        boolean crawling = isCrawling(player);
+        boolean sneaking = !crawling && (player.isShiftKeyDown() || player.isCrouching());
+        boolean sprinting = !crawling && !sneaking && player.isSprinting();
         double effectiveSight = SightModel.effectiveSightRange(
-                baseSight, blockLight, skyLight, heldLight, sneaking, sprinting, preset);
+                baseSight, blockLight, skyLight, heldLight, sneaking, crawling, sprinting, preset);
         if (player.isInvisible() && heldLight == 0) {
             effectiveSight *= 0.15;
         }
@@ -562,11 +829,161 @@ public final class ServerHearing {
         return effectiveSight;
     }
 
+    private static boolean isDirectlyHurtBy(Mob mob, Player player) {
+        int hurtStamp = mob.getLastHurtByMobTimestamp();
+        return mob.getLastHurtByMob() == player
+                && hurtStamp > 0
+                && mob.tickCount >= hurtStamp
+                && (mob.tickCount - hurtStamp) <= 100;
+    }
+
+    private static boolean hasLegitimatePursuit(Mob mob, Player player, long now) {
+        PursuitStamp existing = LEGITIMATE_PURSUIT.get(mob.getId());
+        return existing != null
+                && existing.playerId.equals(player.getUUID())
+                && (now - existing.atMs) <= 8_000L;
+    }
+
+    private static boolean isWithinMobFov(Mob mob, Player player, ServerSettings cfg) {
+        return SightModel.isWithinFov(
+                mob.getX(), mob.getEyeY(), mob.getZ(), mob.getYHeadRot(),
+                player.getX(), player.getEyeY(), player.getZ(), cfg);
+    }
+
+    private static boolean isNavigatingToward(Mob mob, Player player) {
+        BlockPos navTarget = mob.getNavigation().getTargetPos();
+        if (navTarget == null) {
+            Path path = mob.getNavigation().getPath();
+            if (path != null) {
+                navTarget = path.getTarget();
+            }
+        }
+        if (navTarget == null) {
+            return false;
+        }
+        double dx = (navTarget.getX() + 0.5) - player.getX();
+        double dy = (navTarget.getY() + 0.5) - player.getY();
+        double dz = (navTarget.getZ() + 0.5) - player.getZ();
+        return (dx * dx + dy * dy + dz * dz) <= 16.0;
+    }
+
     /**
-     * Suppresses vanilla X-ray target locks onto sneaking/dark-hidden players and out-of-FOV targets behind
-     * a mob's back every tick. Mobs that had recently pursued a player while visible transition into urgent
-     * Last Known Position search when darkness hides them and keep 360° awareness during active combat;
-     * unaware mobs never leak the player's location or flash {@code ALERT_HUNTED}.
+     * Pre-acquisition visibility multiplier ({@code 0.0..1.0}) invoked by Forge/NeoForge
+     * {@code LivingVisibilityEvent} and Fabric {@code LivingEntityMixin#getVisibilityPercent}.
+     * Prevents targeting sensors and {@code LookAtPlayerGoal} from acquiring hidden, dark,
+     * crawling, armored-cabin, or out-of-FOV players before any combat or stare state begins.
+     */
+    public static double visibilityModifierFor(LivingEntity target, Entity lookingEntity) {
+        if (!(target instanceof ServerPlayer) || !(lookingEntity instanceof Mob)) {
+            return 1.0;
+        }
+        ServerPlayer player = (ServerPlayer) target;
+        Mob mob = (Mob) lookingEntity;
+        Level rawLevel = entityLevel(player);
+        if (!(rawLevel instanceof ServerLevel) || rawLevel.isClientSide()) {
+            return 1.0;
+        }
+        if (player.isSpectator() || isCreativePlayer(player) || BypassPermission.hasBypass(player)) {
+            return 1.0;
+        }
+        ServerLevel level = (ServerLevel) rawLevel;
+        ServerSettings cfg = MobSenses.settings();
+        Preset preset = cfg.presetOf(Worlds.id(level));
+        if (preset == Preset.OFF) {
+            return 1.0;
+        }
+        if (!isHostileListenerFor(mob, player)) {
+            return 1.0;
+        }
+        long now = System.currentTimeMillis();
+        if (isDirectlyHurtBy(mob, player) || hasLegitimatePursuit(mob, player, now)) {
+            return 1.0;
+        }
+        double sightMult = cfg.sight();
+        double configuredSight = cfg.sightRange();
+        if (!(sightMult > 0.0) || !(configuredSight > 0.0)) {
+            return 1.0;
+        }
+        double baseSight = configuredSight * sightMult;
+        CachedSight cached = getOrComputeSight(level, player, preset, baseSight);
+        if (cached.inArmoredCabin) {
+            return 0.0;
+        }
+        if (cfg.isFovActive() && !isWithinMobFov(mob, player, cfg)) {
+            return 0.0;
+        }
+        if (cfg.darknessStealthEnabled() && cached.effectiveSight < baseSight * 0.99) {
+            double distSq = mob.distanceToSqr(player);
+            if (distSq > cached.effectiveSight * cached.effectiveSight) {
+                return 0.0;
+            }
+        }
+        return 1.0;
+    }
+
+    /**
+     * Pre-assignment target veto invoked by Forge/NeoForge {@code LivingChangeTargetEvent} and
+     * Fabric {@code MobMixin#setTarget}. Returns {@code true} when {@code mob} must NOT acquire
+     * {@code newTarget} due to armored cabin concealment, directional FOV blind spot, or
+     * darkness/posture/invisibility stealth.
+     */
+    public static boolean shouldVetoTargetChange(Mob mob, LivingEntity newTarget) {
+        if (mob == null || !(newTarget instanceof ServerPlayer)) {
+            return false;
+        }
+        ServerPlayer player = (ServerPlayer) newTarget;
+        Level rawLevel = entityLevel(player);
+        if (!(rawLevel instanceof ServerLevel) || rawLevel.isClientSide()) {
+            return false;
+        }
+        if (player.isSpectator() || isCreativePlayer(player) || BypassPermission.hasBypass(player)) {
+            return false;
+        }
+        if (getCombatTarget(mob) == player) {
+            return false;
+        }
+        ServerLevel level = (ServerLevel) rawLevel;
+        ServerSettings cfg = MobSenses.settings();
+        Preset preset = cfg.presetOf(Worlds.id(level));
+        if (preset == Preset.OFF) {
+            return false;
+        }
+        if (!isHostileListenerFor(mob, player)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (isDirectlyHurtBy(mob, player) || hasLegitimatePursuit(mob, player, now)) {
+            return false;
+        }
+        double sightMult = cfg.sight();
+        double configuredSight = cfg.sightRange();
+        if (!(sightMult > 0.0) || !(configuredSight > 0.0)) {
+            return false;
+        }
+        double baseSight = configuredSight * sightMult;
+        CachedSight cached = getOrComputeSight(level, player, preset, baseSight);
+        double distSq = mob.distanceToSqr(player);
+        if (cached.inArmoredCabin && distSq > 6.25) {
+            return true;
+        }
+        if (cfg.isFovActive() && !isWithinMobFov(mob, player, cfg)) {
+            return true;
+        }
+        if (cfg.darknessStealthEnabled() && cached.effectiveSight < baseSight * 0.78) {
+            double vetoDist = Math.max(2.0, cached.effectiveSight);
+            if (distSq > vetoDist * vetoDist) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Suppresses vanilla X-ray target locks onto sneaking/crawling/dark-hidden players and out-of-FOV
+     * targets behind a mob's back every tick. Mobs that had recently pursued a player while visible
+     * transition into urgent Last Known Position search when darkness hides them and keep 360°
+     * awareness during active combat; unaware mobs never leak the player's location or flash
+     * {@code ALERT_HUNTED}.
      */
     private static void tickDarknessStealth(ServerLevel level, Preset preset, long now) {
         ServerSettings cfg = MobSenses.settings();
@@ -581,10 +998,11 @@ public final class ServerHearing {
             return;
         }
         double baseSight = configuredSightRange * sightMult;
-        double checkRadius = Math.max(40.0, Math.max(configuredSightRange, baseSight) + 12.0);
+        double checkRadius = Math.max(64.0, Math.max(configuredSightRange, baseSight) + 32.0);
         double lkpSpeed = cfg.urgentInvestigateSpeed();
         TacticalTargets.HazardWorld hazardWorld = BlockAcoustics.hazardWorld(level);
         boolean safeFilter = cfg.safeGoalFilter();
+        boolean sweepIdleLook = (serverTickCounter & 3L) == 0L;
 
         for (ServerPlayer player : level.players()) {
             if (!player.isAlive() || player.isSpectator()
@@ -597,58 +1015,82 @@ public final class ServerHearing {
             double pz = player.getZ();
             double eyeY = player.getEyeY();
             AABB box = new AABB(
-                    px - checkRadius, py - 16.0, pz - checkRadius,
-                    px + checkRadius, py + 16.0, pz + checkRadius);
+                    px - checkRadius, py - 24.0, pz - checkRadius,
+                    px + checkRadius, py + 24.0, pz + checkRadius);
             List<Mob> pursuers = level.getEntitiesOfClass(Mob.class, box,
-                    m -> m.getTarget() == player && isListener(m));
-            if (pursuers.isEmpty()) {
-                continue;
-            }
-            double effectiveSight = effectiveSightRangeFor(level, player, preset, baseSight);
-            boolean hiddenInDark = darknessOn && effectiveSight < baseSight * 0.78;
-            double loseDistSq = Math.max(4.0, effectiveSight) * Math.max(4.0, effectiveSight);
-            for (Mob mob : pursuers) {
-                int hurtStamp = mob.getLastHurtByMobTimestamp();
-                boolean directlyHurt = mob.getLastHurtByMob() == player
-                        && hurtStamp > 0
-                        && mob.tickCount >= hurtStamp
-                        && (mob.tickCount - hurtStamp) <= 100;
-                PursuitStamp existing = LEGITIMATE_PURSUIT.get(mob.getId());
-                boolean hasLegitimatePursuit = existing != null
-                        && existing.playerId.equals(player.getUUID())
-                        && (now - existing.atMs) <= 8_000L;
-                boolean darknessLose = hiddenInDark && !directlyHurt && mob.distanceToSqr(player) > loseDistSq;
-                float preTickHeadYaw = mob.getViewYRot(0.0F);
-                boolean blindSpotSuppress = fovOn && !directlyHurt && !hasLegitimatePursuit
-                        && !SightModel.isWithinFov(
-                                mob.getX(), mob.getEyeY(), mob.getZ(), preTickHeadYaw,
-                                px, eyeY, pz, cfg);
-                if (darknessLose || blindSpotSuppress) {
-                    InvestigateGoal.clearCombatTarget(mob, false);
-                    if (blindSpotSuppress && !darknessLose) {
-                        mob.setYHeadRot(preTickHeadYaw);
-                        if (!InvestigateGoal.isActivelyControlling(mob)) {
-                            mob.getNavigation().stop();
+                    m -> getCombatTarget(m) == player && isHostileListenerFor(m, player));
+            CachedSight cached = null;
+            if (!pursuers.isEmpty()) {
+                cached = getOrComputeSight(level, player, preset, baseSight);
+                double effectiveSight = cached.effectiveSight;
+                boolean hiddenInDark = darknessOn && effectiveSight < baseSight * 0.78;
+                double loseDistSq = Math.max(4.0, effectiveSight) * Math.max(4.0, effectiveSight);
+                for (Mob mob : pursuers) {
+                    boolean directlyHurt = isDirectlyHurtBy(mob, player);
+                    boolean hasLegitimatePursuit = hasLegitimatePursuit(mob, player, now);
+                    double distSq = mob.distanceToSqr(player);
+                    boolean cabinConceal = cached.inArmoredCabin && !directlyHurt && distSq > 6.25;
+                    boolean darknessLose = !directlyHurt && (cabinConceal || (hiddenInDark && distSq > loseDistSq));
+                    float preTickHeadYaw = mob.getViewYRot(0.0F);
+                    boolean blindSpotSuppress = fovOn && !directlyHurt && !hasLegitimatePursuit
+                            && !SightModel.isWithinFov(
+                                    mob.getX(), mob.getEyeY(), mob.getZ(), preTickHeadYaw,
+                                    px, eyeY, pz, cfg);
+                    if (darknessLose || blindSpotSuppress) {
+                        InvestigateGoal.clearCombatTarget(mob, false, player);
+                        boolean launchedLkp = false;
+                        if (darknessLose) {
+                            PursuitStamp stamp = LEGITIMATE_PURSUIT.remove(mob.getId());
+                            if (stamp != null && stamp.playerId.equals(player.getUUID())
+                                    && (now - stamp.atMs) <= 8_000L) {
+                                TacticalTargets.Point3 lkp = TacticalTargets.resolveSafeGoal(
+                                        hazardWorld, safeFilter, px, py, pz, mob.getX(), mob.getY(), mob.getZ());
+                                if (lkp != null && InvestigateGoal.alert(mob, lkp.x(), lkp.y(), lkp.z(), lkpSpeed, true)) {
+                                    MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
+                                    launchedLkp = true;
+                                }
+                            }
+                        }
+                        if (!launchedLkp && !InvestigateGoal.isActivelyControlling(mob)) {
+                            mob.setYHeadRot(preTickHeadYaw);
+                            if (isNavigatingToward(mob, player)) {
+                                mob.getNavigation().stop();
+                            }
                             double rad = Math.toRadians(preTickHeadYaw);
                             mob.getLookControl().setLookAt(
                                     mob.getX() - Math.sin(rad) * 4.0,
                                     mob.getEyeY(),
                                     mob.getZ() + Math.cos(rad) * 4.0);
                         }
+                    } else {
+                        LEGITIMATE_PURSUIT.put(mob.getId(), new PursuitStamp(player.getUUID(), now));
                     }
-                    if (darknessLose) {
-                        PursuitStamp stamp = LEGITIMATE_PURSUIT.remove(mob.getId());
-                        if (stamp != null && stamp.playerId.equals(player.getUUID())
-                                && (now - stamp.atMs) <= 8_000L) {
-                            TacticalTargets.Point3 lkp = TacticalTargets.resolveSafeGoal(
-                                    hazardWorld, safeFilter, px, py, pz, mob.getX(), mob.getY(), mob.getZ());
-                            if (lkp != null && InvestigateGoal.alert(mob, lkp.x(), lkp.y(), lkp.z(), lkpSpeed, true)) {
-                                MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
-                            }
+                }
+            }
+
+            // Periodically break idle LookAtPlayerGoal stares when the player hides or steps out of FOV
+            if (sweepIdleLook) {
+                if (cached == null) {
+                    cached = getOrComputeSight(level, player, preset, baseSight);
+                }
+                boolean hidden = cached.inArmoredCabin
+                        || (darknessOn && cached.effectiveSight < baseSight * 0.99);
+                if (hidden || fovOn) {
+                    AABB lookBox = new AABB(px - 10.0, py - 6.0, pz - 10.0, px + 10.0, py + 6.0, pz + 10.0);
+                    List<Mob> idlers = level.getEntitiesOfClass(Mob.class, lookBox,
+                            m -> getCombatTarget(m) == null && isHostileListenerFor(m, player));
+                    for (Mob mob : idlers) {
+                        if (isDirectlyHurtBy(mob, player) || hasLegitimatePursuit(mob, player, now)) {
+                            continue;
+                        }
+                        boolean outOfFov = fovOn && !isWithinMobFov(mob, player, cfg);
+                        boolean tooDark = darknessOn
+                                && cached.effectiveSight < baseSight * 0.99
+                                && mob.distanceToSqr(player) > cached.effectiveSight * cached.effectiveSight;
+                        if (cached.inArmoredCabin || outOfFov || tooDark) {
+                            InvestigateGoal.stopLookAtPlayer(mob, player);
                         }
                     }
-                } else {
-                    LEGITIMATE_PURSUIT.put(mob.getId(), new PursuitStamp(player.getUUID(), now));
                 }
             }
         }
@@ -666,23 +1108,24 @@ public final class ServerHearing {
         double px = player.getX();
         double py = player.getY();
         double pz = player.getZ();
-        double investigateSpeed = MobSenses.settings().investigateSpeed();
+        ServerSettings cfg = MobSenses.settings();
+        double investigateSpeed = cfg.investigateSpeed();
         TacticalTargets.HazardWorld hazardWorld = BlockAcoustics.hazardWorld(level);
-        boolean safeFilter = MobSenses.settings().safeGoalFilter();
+        boolean safeFilter = cfg.safeGoalFilter();
 
-        // Active aggro HUD indicator: if any nearby listener currently targets this player, mark HUNTED
+        // Active aggro HUD indicator: if any nearby hostile listener currently targets this player, mark HUNTED
+        double hunterRadius = Math.max(48.0, cfg.sightRange() * 2.5);
         AABB huntedBox = new AABB(
-                px - PLAYER_ALERT_NOTIFY_RADIUS, py - 8.0, pz - PLAYER_ALERT_NOTIFY_RADIUS,
-                px + PLAYER_ALERT_NOTIFY_RADIUS, py + 8.0, pz + PLAYER_ALERT_NOTIFY_RADIUS);
+                px - hunterRadius, py - 20.0, pz - hunterRadius,
+                px + hunterRadius, py + 20.0, pz + hunterRadius);
         List<Mob> activeHunters = level.getEntitiesOfClass(Mob.class, huntedBox,
-                m -> m.isAlive() && m.getTarget() == player && isListener(m));
+                m -> m.isAlive() && getCombatTarget(m) == player && isHostileListenerFor(m, player));
         if (!activeHunters.isEmpty()) {
             MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_HUNTED, now);
         }
 
         // Scent: badly wounded players leave a trail (washed off by swimming, weakened by rain,
         // and suppressed inside sealed opaque armored vehicle hulls)
-        ServerSettings cfg = MobSenses.settings();
         boolean inArmoredCabin = SbwVehicleCompat.isOpaqueArmoredSeat(player.getVehicle(), player);
         BlockPos feetPos = player.blockPosition();
         boolean inWater = player.isInWater() || BlockAcoustics.isWaterAt(level, feetPos);
@@ -694,7 +1137,7 @@ public final class ServerHearing {
                         player.getHealth(), player.getMaxHealth(), preset, now, inWater, inRain);
         List<ScentModel.Crumb> playerCrumbs = MobSenses.scent().activePlayerCrumbs(worldId, player.getUUID(), now);
         if (scentRange > 0.0 || !playerCrumbs.isEmpty()) {
-            double boxPad = scentRange > 0.0 ? scentRange : MobSenses.settings().scentMaxRange();
+            double boxPad = scentRange > 0.0 ? scentRange : cfg.scentMaxRange();
             double minX = px;
             double maxX = px;
             double minY = py;
@@ -710,7 +1153,7 @@ public final class ServerHearing {
                 maxZ = Math.max(maxZ, c.z());
                 boxPad = Math.max(boxPad, c.range());
             }
-            if (scentRange > 0.0 && MobSenses.settings().bloodParticles()) {
+            if (scentRange > 0.0 && cfg.bloodParticles()) {
                 int start = Math.max(0, playerCrumbs.size() - 3);
                 for (int i = start; i < playerCrumbs.size(); i++) {
                     ScentModel.Crumb c = playerCrumbs.get(i);
@@ -721,7 +1164,8 @@ public final class ServerHearing {
                     minX - boxPad, minY - 6.0, minZ - boxPad,
                     maxX + boxPad, maxY + 6.0, maxZ + boxPad);
             List<Mob> trackers = level.getEntitiesOfClass(Mob.class, scentBox,
-                    m -> m.isAlive() && !m.isNoAi() && m.getTarget() == null && isScentTrackerMob(m));
+                    m -> m.isAlive() && !m.isNoAi() && getCombatTarget(m) == null
+                            && isScentTrackerMob(m) && !SemCompat.isNonHostileTo(m, player));
             int alertedCount = 0;
             for (Mob mob : trackers) {
                 ScentModel.Crumb crumb = MobSenses.scent().findNearestScent(
@@ -736,7 +1180,7 @@ public final class ServerHearing {
                 if (safeCrumb != null && InvestigateGoal.alert(mob, safeCrumb.x(), safeCrumb.y(), safeCrumb.z(), investigateSpeed)) {
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(level, mob, safeCrumb.x(), safeCrumb.y(), safeCrumb.z(), investigateSpeed,
+                    rallyHordeAround(level, mob, player, safeCrumb.x(), safeCrumb.y(), safeCrumb.z(), investigateSpeed,
                             true, now, hazardWorld, safeFilter);
                     if (MobSenses.debug()) {
                         ParticleSender.sendScentTrace(
@@ -766,7 +1210,7 @@ public final class ServerHearing {
                     px - effectiveSight, py - 8.0, pz - effectiveSight,
                     px + effectiveSight, py + 8.0, pz + effectiveSight);
             List<Mob> watchers = level.getEntitiesOfClass(Mob.class, sightBox,
-                    m -> isListener(m) && m.getTarget() == null);
+                    m -> isHostileListenerFor(m, player) && getCombatTarget(m) == null);
             int spotted = 0;
             for (Mob mob : watchers) {
                 double dx = px - mob.getX();
@@ -792,7 +1236,7 @@ public final class ServerHearing {
                 if (safeSpot != null && InvestigateGoal.alert(mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed)) {
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(level, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed,
+                    rallyHordeAround(level, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed,
                             true, now, hazardWorld, safeFilter);
                     if (MobSenses.debug()) {
                         ParticleSender.sendSightTrace(
@@ -858,7 +1302,7 @@ public final class ServerHearing {
                 midX - boxXZ, midY - boxY, midZ - boxXZ,
                 midX + boxXZ, midY + boxY, midZ + boxXZ);
         List<Mob> beamCandidates = level.getEntitiesOfClass(Mob.class, beamBox,
-                m -> isListener(m) && m.getTarget() == null);
+                m -> isHostileListenerFor(m, player) && getCombatTarget(m) == null);
         int reactedCount = 0;
         for (Mob mob : beamCandidates) {
             double mx = mob.getX();
@@ -867,10 +1311,8 @@ public final class ServerHearing {
             if (!SightModel.isInLightBeam(ox, oy, oz, dx, dy, dz, mx, my, mz, maxRange, halfAngle)) {
                 continue;
             }
-            BlockPos mobPos = mob.blockPosition();
-            int mobBlockLight = level.getBrightness(LightLayer.BLOCK, mobPos);
-            int mobSkyLight = Math.max(0, level.getBrightness(LightLayer.SKY, mobPos) - level.getSkyDarken());
-            int mobAmbient = Math.max(mobBlockLight, mobSkyLight);
+            int[] mobLight = BlockAcoustics.sampleAmbientLight(level, mob);
+            int mobAmbient = Math.max(mobLight[0], mobLight[1]);
             double contrast = SightModel.beamContrastFactor(mobAmbient);
             if (!(contrast > 0.0)) {
                 continue;
@@ -899,11 +1341,11 @@ public final class ServerHearing {
                         mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed)) {
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(level, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                    rallyHordeAround(level, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                             investigateSpeed, true, now, hazardWorld, safeFilter);
                     reacted = true;
                 }
-            } else if (InvestigateGoal.makeSuspicious(mob, px, py, pz)) {
+            } else if (cfg.suspicionEnabled() && InvestigateGoal.makeSuspicious(mob, px, py, pz)) {
                 MobSenses.alerted().record(now);
                 MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SUSPICIOUS, now);
                 reacted = true;
@@ -914,7 +1356,7 @@ public final class ServerHearing {
                         mob, safeSpot.x(), safeSpot.y(), safeSpot.z(), investigateSpeed)) {
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUUID(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(level, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                    rallyHordeAround(level, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                             investigateSpeed, true, now, hazardWorld, safeFilter);
                     reacted = true;
                 }
@@ -1152,7 +1594,10 @@ public final class ServerHearing {
         boolean ridingSbw = SbwVehicleCompat.isSbwVehicle(vehicle);
         String fId = itemId(firearm);
         String tag = itemTagSummary(firearm);
-        String gunKey = fId + "|" + extractGunId(tag);
+        int slot = (firearm == player.getOffhandItem() && firearm != player.getMainHandItem())
+                ? -2
+                : selectedHotbarSlot(player);
+        String gunKey = slot + "|" + fId + "|" + extractGunId(tag);
         int currentAmmo = resolveFirearmAmmo(firearm, tag);
         String prevGunKey = LAST_FIREARM_KEY.put(player.getUUID(), gunKey);
         Integer prevAmmo = LAST_FIREARM_AMMO.put(player.getUUID(), currentAmmo);
@@ -1196,7 +1641,7 @@ public final class ServerHearing {
             String event = isSilencedFirearmStack(firearm)
                     ? "mobsenses:gunshot_silenced"
                     : "mobsenses:gunshot";
-            double envMult = MobSenses.settings().weatherMultiplier(level.isRaining(), level.isThundering());
+            double envMult = weatherMultiplierAt(level, player.blockPosition(), MobSenses.settings());
             MobSenses.gameEvent(event, worldId, px, py, pz,
                     NoiseModel.Posture.WALKING, null, fId + " " + tag, true, envMult, player.getUUID());
 
@@ -1252,7 +1697,6 @@ public final class ServerHearing {
             return;
         }
         ServerSettings cfg = MobSenses.settings();
-        double envMult = cfg.weatherMultiplier(level.isRaining(), level.isThundering());
         boolean engineEnabled = cfg.vehicleEngineRange() > 0.0;
 
         Set<Integer> engineProcessed = new HashSet<>();
@@ -1281,6 +1725,7 @@ public final class ServerHearing {
             double vx = vehicle.getX();
             double vy = vehicle.getY() + vehicle.getBbHeight() * 0.5;
             double vz = vehicle.getZ();
+            double envMult = weatherMultiplierAt(level, vehicle.blockPosition(), cfg);
 
             // Engine noise (every 10 ticks, deduplicated across multi-passenger vehicles)
             if (runSenses && engineEnabled && engineProcessed.add(vehicleId)) {
@@ -1357,6 +1802,7 @@ public final class ServerHearing {
                 double tx = turret.getX();
                 double ty = turret.getY() + turret.getBbHeight() * 0.5;
                 double tz = turret.getZ();
+                double envMult = weatherMultiplierAt(level, turret.blockPosition(), cfg);
 
                 SbwVehicleCompat.FireKind fired = SbwVehicleCompat.pollWeaponFire(turret, null, false);
                 if (fired != SbwVehicleCompat.FireKind.NONE) {
@@ -1525,15 +1971,37 @@ public final class ServerHearing {
         return -1;
     }
 
+    private static String enchantmentSummary(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return "";
+        }
+        try {
+            if (ITEM_GET_ENCHANTMENTS != null) {
+                Object ench = ITEM_GET_ENCHANTMENTS.invoke(stack);
+                if (ench != null) {
+                    return ench.toString().toLowerCase(Locale.ROOT);
+                }
+            }
+            if (ITEM_GET_ENCHANTMENT_TAGS != null) {
+                Object tags = ITEM_GET_ENCHANTMENT_TAGS.invoke(stack);
+                if (tags != null) {
+                    return tags.toString().toLowerCase(Locale.ROOT);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     public static boolean hasStealthEnchant(Player player) {
         if (player == null) {
             return false;
         }
-        String feet = itemTagSummary(player.getItemBySlot(EquipmentSlot.FEET)).toLowerCase(java.util.Locale.ROOT);
+        String feet = enchantmentSummary(player.getItemBySlot(EquipmentSlot.FEET));
         if (feet.contains("feather_falling") || feet.contains("swift_sneak")) {
             return true;
         }
-        String legs = itemTagSummary(player.getItemBySlot(EquipmentSlot.LEGS)).toLowerCase(java.util.Locale.ROOT);
+        String legs = enchantmentSummary(player.getItemBySlot(EquipmentSlot.LEGS));
         return legs.contains("swift_sneak");
     }
 
@@ -1552,7 +2020,7 @@ public final class ServerHearing {
             ServerLevel level, double x, double y, double z, double radius) {
         AABB box = new AABB(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius);
         List<Mob> mobs = level.getEntitiesOfClass(Mob.class, box,
-                m -> isListener(m) && m.getTarget() == null);
+                m -> isListener(m) && getCombatTarget(m) == null);
         List<NoiseCoalescer.Candidate<Mob>> candidates = new ArrayList<>(mobs.size());
         for (Mob m : mobs) {
             candidates.add(new NoiseCoalescer.Candidate<>(m, m.getX(), m.getY(), m.getZ(), m.getEyeY()));
@@ -1562,6 +2030,9 @@ public final class ServerHearing {
 
     public static boolean isListener(Mob mob) {
         if (mob == null || !mob.isAlive() || mob.isNoAi()) {
+            return false;
+        }
+        if (SemCompat.isAlwaysNonHostile(mob)) {
             return false;
         }
         EntityType<?> type = mob.getType();
@@ -1582,6 +2053,14 @@ public final class ServerHearing {
             return true;
         }
         return mob instanceof Enemy && !key.contains("warden");
+    }
+
+    /**
+     * Whether {@code mob} is an eligible hostile stealth listener toward {@code player} (excluding
+     * neutral medics, allied PMC units/commanders, config-friendly SEM factions, and diplomatic allies).
+     */
+    public static boolean isHostileListenerFor(Mob mob, Player player) {
+        return isListener(mob) && !SemCompat.isNonHostileTo(mob, player);
     }
 
     private static Player responsiblePlayer(ServerLevel level, Entity source, NoiseModel.Kind kind, double x, double y, double z) {
@@ -1605,7 +2084,7 @@ public final class ServerHearing {
         return null;
     }
 
-    private static void notifyPlayersNearAlert(ServerLevel level, double x, double y, double z,
+    private static void notifyPlayersNearAlert(ServerLevel level, Mob alertedMob, double x, double y, double z,
                                                int alertLevel, long now) {
         if (level == null || alertLevel <= StealthHudState.ALERT_CALM) {
             return;
@@ -1613,6 +2092,9 @@ public final class ServerHearing {
         double maxDistSq = PLAYER_ALERT_NOTIFY_RADIUS * PLAYER_ALERT_NOTIFY_RADIUS;
         for (ServerPlayer player : level.players()) {
             if (player.isSpectator() || BypassPermission.hasBypass(player)) {
+                continue;
+            }
+            if (alertedMob != null && SemCompat.isNonHostileTo(alertedMob, player)) {
                 continue;
             }
             double dx = player.getX() - x;
@@ -1625,7 +2107,7 @@ public final class ServerHearing {
     }
 
     private static void rallyHordeAround(
-            ServerLevel level, Mob leader,
+            ServerLevel level, Mob leader, Player targetPlayerOrNull,
             double x, double y, double z, double speed,
             boolean enforceLeaderCooldown, long now,
             TacticalTargets.HazardWorld hazardWorld, boolean safeFilter) {
@@ -1645,7 +2127,9 @@ public final class ServerHearing {
                 leader.getX() - hordeRadius, leader.getY() - 5.0, leader.getZ() - hordeRadius,
                 leader.getX() + hordeRadius, leader.getY() + 5.0, leader.getZ() + hordeRadius);
         List<Mob> allies = level.getEntitiesOfClass(Mob.class, hordeBox,
-                ally -> ally != leader && isListener(ally) && ally.getTarget() == null);
+                ally -> ally != leader
+                        && isHostileListenerFor(ally, targetPlayerOrNull)
+                        && getCombatTarget(ally) == null);
         int pulled = 0;
         for (Mob ally : allies) {
             TacticalTargets.Point3 offset = TacticalTargets.fanOutOffset(pulled);
@@ -1696,7 +2180,6 @@ public final class ServerHearing {
         if (TRACKED_DECOYS.isEmpty()) {
             return;
         }
-        double envMult = MobSenses.settings().weatherMultiplier(level.isRaining(), level.isThundering());
         for (java.util.Map.Entry<Integer, DecoyTrack> entry : new ArrayList<>(TRACKED_DECOYS.entrySet())) {
             DecoyTrack track = entry.getValue();
             if (!worldId.equals(track.worldId)) {
@@ -1713,6 +2196,7 @@ public final class ServerHearing {
                 BlockPos hitPos = BlockAcoustics.blockUnderEvent(level, pos);
                 AcousticMaterial material = BlockAcoustics.material(level.getBlockState(hitPos));
                 String thrownItemId = itemId(item.getItem());
+                double envMult = weatherMultiplierAt(level, pos, MobSenses.settings());
                 MobSenses.gameEvent(
                         "mobsenses:decoy_land",
                         worldId,
@@ -1780,8 +2264,8 @@ public final class ServerHearing {
                 continue;
             }
             AABB box = new AABB(
-                    player.getX() - 96.0, player.getY() - 48.0, player.getZ() - 96.0,
-                    player.getX() + 96.0, player.getY() + 48.0, player.getZ() + 96.0);
+                    player.getX() - 160.0, player.getY() - 64.0, player.getZ() - 160.0,
+                    player.getX() + 160.0, player.getY() + 64.0, player.getZ() + 160.0);
             List<Mob> mobs = level.getEntitiesOfClass(Mob.class, box,
                     m -> isListener(m) && m.getLastHurtByMob() instanceof Player);
             for (Mob mob : mobs) {
@@ -1790,7 +2274,8 @@ public final class ServerHearing {
                 }
                 if (!(mob.getLastHurtByMob() instanceof Player attacker) || attacker.isSpectator()
                         || (isCreativePlayer(attacker) && !MobSenses.debug())
-                        || BypassPermission.hasBypass(attacker)) {
+                        || BypassPermission.hasBypass(attacker)
+                        || !isHostileListenerFor(mob, attacker)) {
                     continue;
                 }
                 int hurtStamp = mob.getLastHurtByMobTimestamp();
@@ -1821,7 +2306,7 @@ public final class ServerHearing {
                     continue;
                 }
 
-                InvestigateGoal.clearCombatTarget(mob, true);
+                InvestigateGoal.clearCombatTarget(mob, true, attacker);
                 LEGITIMATE_PURSUIT.remove(mob.getId());
                 double seedUnit = ((mob.getId() * 37 + hurtStamp * 13) & 0xFF) / 255.0;
                 TacticalTargets.AmbushPlan plan = TacticalTargets.planAmbushReaction(
@@ -1839,7 +2324,7 @@ public final class ServerHearing {
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(attacker.getUUID(), StealthHudState.ALERT_SEARCHING, now);
                     if (!plan.flee()) {
-                        rallyHordeAround(level, mob, goal.x(), goal.y(), goal.z(), plan.speed(),
+                        rallyHordeAround(level, mob, attacker, goal.x(), goal.y(), goal.z(), plan.speed(),
                                 true, now, hazardWorld, safeFilter);
                     }
                 }

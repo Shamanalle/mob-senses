@@ -69,15 +69,17 @@ public final class GameEventListener implements Listener {
             }
             NoiseModel.Posture posture = localPlayer != null ? BukkitSenses.posture(localPlayer) : NoiseModel.Posture.WALKING;
             Block block = at.getBlock();
-            if (block.getType().isAir()) {
+            if (block.getType().isAir()
+                    || (kind == NoiseModel.Kind.STEP && BukkitAcoustics.isPassableFoliageOrDecor(block))) {
                 block = at.clone().subtract(0.0, 0.2, 0.0).getBlock();
-                if (block.getType().isAir()) {
+                if (block.getType().isAir()
+                        || (kind == NoiseModel.Kind.STEP && BukkitAcoustics.isPassableFoliageOrDecor(block))) {
                     block = at.getBlock().getRelative(0, -1, 0);
                 }
             }
             AcousticMaterial mat = BukkitAcoustics.material(block);
             String blockId = BukkitAcoustics.blockId(block);
-            double envMult = BukkitSenses.envMultiplier(at.getWorld(), localPlayer, kind);
+            double envMult = BukkitSenses.envMultiplier(at.getWorld(), at, localPlayer, kind);
             MobSenses.gameEvent(eventId, at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     posture, mat, blockId, playerId != null, envMult,

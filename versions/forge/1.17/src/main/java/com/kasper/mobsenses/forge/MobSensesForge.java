@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.BellBlock;
@@ -29,6 +30,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
+import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
@@ -94,6 +96,7 @@ public final class MobSensesForge {
                 }
             }
         });
+        MinecraftForge.EVENT_BUS.addListener(MobSensesForge::livingVisibility);
         registerPreGameEventHooks();
         if (FMLEnvironment.dist.isClient()) {
             ForgeClientHooks.register(context);
@@ -102,6 +105,20 @@ public final class MobSensesForge {
 
     public MobSensesForge() {
         this(FMLJavaModLoadingContext.get());
+    }
+
+    private static void livingVisibility(LivingEvent.LivingVisibilityEvent e) {
+        try {
+            LivingEntity entity = e.getEntityLiving();
+            if (entity != null) {
+                double mod = ServerHearing.visibilityModifierFor(entity, e.getLookingEntity());
+                if (mod < 1.0) {
+                    e.modifyVisibility(mod);
+                }
+            }
+        } catch (Throwable t) {
+            ModLog.failure("Computing entity visibility", t);
+        }
     }
 
     private static void registerPreGameEventHooks() {
@@ -211,7 +228,7 @@ public final class MobSensesForge {
                 continue;
             }
             boolean swimming = player.isSwimming();
-            if ((swimming || (onGround && !player.isShiftKeyDown())) && horizSq >= 3.24) {
+            if ((swimming || onGround) && horizSq >= 3.24) {
                 LAST_STEP.put(uid, pos);
                 BlockPos below = new BlockPos(pos.x, pos.y - 0.2, pos.z);
                 ServerLevel level = player.getLevel();

@@ -22,7 +22,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -104,9 +103,10 @@ public final class StealthHudOverlay {
             ? findNoArgMethod(MC_GET_DEBUG_OVERLAY.getReturnType(), "showDebugScreen", "method_53536", "m_294539_")
             : null;
 
-    // Client-side tracking for dedicated servers (landing, firearm & vehicle impulses)
+    // Client-side tracking for dedicated servers (landing, swimming, firearm & vehicle impulses)
     private static final long CLIENT_HORN_COOLDOWN_MS = 800L;
     private static boolean wasOnGround = true;
+    private static boolean wasInWater;
     private static double airborneFallDist;
     private static double lastPlayerY = Double.NaN;
     private static String lastClientGunKey = "";
@@ -118,6 +118,7 @@ public final class StealthHudOverlay {
 
     public static void resetClientTracking() {
         wasOnGround = true;
+        wasInWater = false;
         airborneFallDist = 0.0;
         lastPlayerY = Double.NaN;
         lastClientGunKey = "";
@@ -276,21 +277,38 @@ public final class StealthHudOverlay {
         Preset activePreset = link.activePreset();
 
         BlockPos pos = player.blockPosition();
-        int blockLight = level.getBrightness(LightLayer.BLOCK, pos);
-        int skyLight = Math.max(0, level.getBrightness(LightLayer.SKY, pos) - level.getSkyDarken());
-        int heldLight = PlayerLightResolver.resolve(player, srv).heldLight();
-        boolean sneaking = player.isShiftKeyDown() || player.isCrouching();
-        boolean sprinting = player.isSprinting();
+        boolean inArmoredCabin = SbwVehicleCompat.isOpaqueArmoredSeat(player.getVehicle(), player);
+        int blockLight;
+        int skyLight;
+        int heldLight;
+        if (inArmoredCabin) {
+            blockLight = 0;
+            skyLight = 0;
+            heldLight = 0;
+        } else {
+            int[] ambient = BlockAcoustics.sampleAmbientLight(level, player);
+            blockLight = ambient[0];
+            skyLight = ambient[1];
+            heldLight = PlayerLightResolver.resolve(player, srv).heldLight();
+        }
+        boolean crawling = ServerHearing.isCrawling(player);
+        boolean sneaking = !crawling && (player.isShiftKeyDown() || player.isCrouching());
+        boolean sprinting = !crawling && !sneaking && player.isSprinting();
         boolean onGround = Worlds.isOnGround(player);
+        boolean passenger = player.isPassenger();
         double dx = player.getX() - player.xo;
+        double dy = player.getY() - player.yo;
         double dz = player.getZ() - player.zo;
-        boolean moving = onGround && (dx * dx + dz * dz) > 1.0e-4;
+        boolean horizMoving = (dx * dx + dz * dz) > 1.0e-4;
+        boolean climbing = !passenger && player.onClimbable() && Math.abs(dy) > 0.01;
+        boolean swimming = !passenger && player.isInWater() && (dx * dx + dy * dy + dz * dz) > 1.0e-4;
+        boolean moving = (!passenger && onGround && horizMoving) || climbing;
 
         BlockPos below = BlockAcoustics.blockUnderEvent(level, pos);
         BlockState stateBelow = level.getBlockState(below);
         String blockId = BlockAcoustics.blockId(stateBelow);
         AcousticMaterial mat = BlockAcoustics.material(stateBelow, blockId);
-        double envMult = srv.weatherMultiplier(level.isRaining(), level.isThundering());
+        double envMult = ServerHearing.weatherMultiplierAt(level, pos, srv);
         boolean stealthGear = ServerHearing.hasStealthEnchant(player);
         double stepGearMult = stealthGear
                 ? Math.max(0.0, 1.0 - srv.featherFallingMuffling())
@@ -298,47 +316,64 @@ public final class StealthHudOverlay {
         double rawSurfaceFactor = NoiseModel.surfaceStepFactor(mat, blockId);
         double envGearMult = envMult * stepGearMult;
 
+        NoiseModel.Posture posture = crawling ? NoiseModel.Posture.CRAWLING
+                : (sneaking ? NoiseModel.Posture.SNEAKING
+                : (sprinting ? NoiseModel.Posture.SPRINTING : NoiseModel.Posture.WALKING));
+
         if (remoteServer) {
-            sampleRemoteClientImpulses(player, onGround, envMult, rawSurfaceFactor, envGearMult, srv, activePreset, hud, now);
+            sampleRemoteClientImpulses(
+                    player, onGround, swimming, posture, mat, blockId,
+                    envMult, envGearMult, srv, activePreset, hud, now);
         } else {
             wasOnGround = onGround;
+            wasInWater = player.isInWater();
             airborneFallDist = onGround ? 0.0 : Math.max(airborneFallDist, readFallDistance(player, onGround));
         }
 
-        sampleVehicleNoise(player, srv, activePreset, envMult, hud, now);
+        sampleVehicleNoise(player, level, srv, activePreset, hud, now);
 
         double voiceLevel = MobSenses.voice().clientVoiceLevel(now);
         double voiceRange = MobSenses.voice().clientVoiceRangeBlocks(now);
         boolean whispering = MobSenses.voice().clientWhispering(now);
         boolean inWater = player.isInWater() || BlockAcoustics.isWaterAt(level, pos);
-        boolean inRain = !inWater && level.isRainingAt(pos.above());
+        boolean inRain = !inWater && !inArmoredCabin && level.isRainingAt(pos.above());
         hud.update(
                 blockLight, skyLight, heldLight,
                 sneaking, sprinting, moving,
                 rawSurfaceFactor,
                 player.getHealth(), player.getMaxHealth(),
                 voiceLevel, now,
-                player.isInvisible(), whispering, voiceRange,
-                inWater, inRain,
-                envGearMult);
+                player.isInvisible() || inArmoredCabin, whispering, voiceRange,
+                inWater || inArmoredCabin, inRain,
+                envGearMult, crawling);
     }
 
     private static void sampleRemoteClientImpulses(
             LocalPlayer player,
             boolean onGround,
+            boolean swimming,
+            NoiseModel.Posture posture,
+            AcousticMaterial mat,
+            String blockId,
             double envMult,
-            double rawSurfaceFactor,
             double envGearMult,
             ServerSettings srv,
             Preset activePreset,
             StealthHudState hud,
             long now) {
+        boolean inWaterNow = player.isInWater();
         double currentFall = readFallDistance(player, onGround);
-        if (!onGround) {
+        if (!onGround && !inWaterNow) {
             airborneFallDist = Math.max(airborneFallDist, currentFall);
-        } else if (!wasOnGround && airborneFallDist > 1.25) {
-            double landSurface = srv.surfaceSoundScaling() ? Math.max(0.35, rawSurfaceFactor) : 1.0;
-            double baseLand = Math.min(22.0, (5.5 + airborneFallDist * 2.1) * landSurface * envGearMult);
+        } else if (!wasInWater && inWaterNow && airborneFallDist > 0.5) {
+            double baseSplash = NoiseModel.baseRange("minecraft:splash", posture, AcousticMaterial.LIQUID, blockId, srv) * envGearMult;
+            double splashRange = NoiseModel.effectiveRange(baseSplash, activePreset, srv.hearing());
+            if (splashRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
+                hud.onLocalNoise(splashRange, now);
+            }
+            airborneFallDist = 0.0;
+        } else if (!wasOnGround && onGround && airborneFallDist > 1.25) {
+            double baseLand = NoiseModel.baseRange("minecraft:hit_ground", posture, mat, blockId, srv) * envGearMult;
             double landRange = NoiseModel.effectiveRange(baseLand, activePreset, srv.hearing());
             if (landRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
                 hud.onLocalNoise(landRange, now);
@@ -348,6 +383,15 @@ public final class StealthHudOverlay {
             airborneFallDist = 0.0;
         }
         wasOnGround = onGround;
+        wasInWater = inWaterNow;
+
+        if (swimming) {
+            double baseSwim = NoiseModel.baseRange("minecraft:swim", posture, AcousticMaterial.LIQUID, blockId, srv) * envGearMult;
+            double swimRange = NoiseModel.effectiveRange(baseSwim, activePreset, srv.hearing());
+            if (swimRange >= NoiseModel.MIN_AUDIBLE_RANGE) {
+                hud.onLocalNoise(swimRange, now);
+            }
+        }
 
         ItemStack gun = findClientFirearm(player);
         if (gun == null) {
@@ -357,7 +401,10 @@ public final class StealthHudOverlay {
         }
         String fId = ServerHearing.itemId(gun);
         String tag = ServerHearing.itemTagSummary(gun);
-        String gunKey = fId + "|" + ServerHearing.extractGunId(tag);
+        int slot = (gun == player.getOffhandItem() && gun != player.getMainHandItem())
+                ? -2
+                : ServerHearing.selectedHotbarSlot(player);
+        String gunKey = slot + "|" + fId + "|" + ServerHearing.extractGunId(tag);
         int ammo = ServerHearing.extractFirearmAmmo(tag);
         if (gunKey.equals(lastClientGunKey) && lastClientAmmo >= 0 && ammo >= 0 && ammo < lastClientAmmo) {
             boolean silenced = ServerHearing.isSilencedFirearmStack(gun);
@@ -373,9 +420,9 @@ public final class StealthHudOverlay {
 
     private static void sampleVehicleNoise(
             LocalPlayer player,
+            Level level,
             ServerSettings srv,
             Preset activePreset,
-            double envMult,
             StealthHudState hud,
             long now) {
         Entity vehicle = player.getVehicle();
@@ -386,6 +433,7 @@ public final class StealthHudOverlay {
         if (isSbw && SbwVehicleCompat.isWreck(vehicle)) {
             return;
         }
+        double envMult = ServerHearing.weatherMultiplierAt(level, vehicle.blockPosition(), srv);
         String vId = Worlds.entityTypeId(vehicle.getType());
 
         // Continuous engine noise floor (mirrors server acoustic tiers on both singleplayer & dedicated servers)

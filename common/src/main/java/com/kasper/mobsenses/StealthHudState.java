@@ -173,6 +173,24 @@ public final class StealthHudState {
                                     double voiceLevel01, long nowMs,
                                     boolean invisible, boolean whispering, double voiceRangeBlocks,
                                     boolean inWater, boolean inRain, double envGearMult) {
+        update(blockLight, skyLight, heldLight, sneaking, sprinting, moving,
+                stepSurfaceFactor, health, maxHealth, voiceLevel01, nowMs,
+                invisible, whispering, voiceRangeBlocks, inWater, inRain, envGearMult, false);
+    }
+
+    /**
+     * Full frame update supporting potion invisibility, Simple Voice Chat whisper state, audible voice
+     * distance in blocks, water/rain blood-scent wash-off, environmental/gear step muffling, and
+     * crawling/prone posture.
+     */
+    public synchronized void update(int blockLight, int skyLight, int heldLight,
+                                    boolean sneaking, boolean sprinting, boolean moving,
+                                    double stepSurfaceFactor,
+                                    double health, double maxHealth,
+                                    double voiceLevel01, long nowMs,
+                                    boolean invisible, boolean whispering, double voiceRangeBlocks,
+                                    boolean inWater, boolean inRain, double envGearMult,
+                                    boolean crawling) {
         double dtSec = (lastUpdateMs != 0L && nowMs > lastUpdateMs) ? (nowMs - lastUpdateMs) / 1000.0 : 0.0;
         decayNoise(nowMs);
 
@@ -183,8 +201,10 @@ public final class StealthHudState {
         double stepRange = 0.0;
         double movementNoise = 0.0;
         if (moving && activePreset != Preset.OFF) {
-            double posFactor = sneaking ? srv.sneakStepMultiplier()
-                    : (sprinting ? srv.sprintStepMultiplier() : NoiseModel.Posture.WALKING.factor());
+            NoiseModel.Posture posture = crawling ? NoiseModel.Posture.CRAWLING
+                    : (sneaking ? NoiseModel.Posture.SNEAKING
+                    : (sprinting ? NoiseModel.Posture.SPRINTING : NoiseModel.Posture.WALKING));
+            double posFactor = NoiseModel.stepPostureMultiplier(posture, srv);
             double surfaceMult = srv.surfaceSoundScaling() ? Math.max(0.15, stepSurfaceFactor) : 1.0;
             double gearMult = Double.isFinite(envGearMult) ? Math.max(0.0, envGearMult) : 1.0;
             double baseStep = srv.stepRange() * posFactor * surfaceMult * gearMult;
@@ -217,7 +237,10 @@ public final class StealthHudState {
         noisePercent = (int) Math.round(Math.max(0.0, Math.min(100.0, peakNoisePercent)));
         audibleRangeBlocks = noisePercent <= 0 ? 0 : (int) Math.round(Math.max(0.0, peakRangeBlocks));
 
-        int targetLight = SightModel.lightExposurePercent(blockLight, skyLight, heldLight, sneaking, invisible, srv);
+        int targetLight = (activePreset == Preset.OFF || srv.sightRange() <= 0.0)
+                ? 0
+                : SightModel.lightExposurePercent(
+                        blockLight, skyLight, heldLight, sneaking, crawling, sprinting, invisible, srv);
         double rawScent = (inWater || activePreset == Preset.OFF)
                 ? 0.0
                 : ScentModel.scentStrength(health, maxHealth, srv) * 100.0;

@@ -46,7 +46,7 @@ public final class LegacyNoiseListeners implements Listener {
         }
         Location at = e.getLocation();
         if (at.getWorld() != null) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), null, NoiseModel.Kind.EXPLOSION);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), at, null, NoiseModel.Kind.EXPLOSION);
             MobSenses.gameEvent("minecraft:explode", at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     NoiseModel.Posture.WALKING, null, null, true, env, null);
@@ -64,7 +64,7 @@ public final class LegacyNoiseListeners implements Listener {
         if (at.getWorld() != null) {
             Location center = at.clone().add(0.5, 0.5, 0.5);
             AcousticMaterial mat = BukkitAcoustics.material(block);
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.BLOCK_BREAK);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), center, p, NoiseModel.Kind.BLOCK_BREAK);
             MobSenses.gameEvent("minecraft:block_destroy", at.getWorld().getName(),
                     center.getX(), center.getY(), center.getZ(),
                     BukkitSenses.posture(p), mat, BukkitAcoustics.blockId(block), true, env,
@@ -83,7 +83,7 @@ public final class LegacyNoiseListeners implements Listener {
         if (at.getWorld() != null) {
             Location center = at.clone().add(0.5, 0.5, 0.5);
             AcousticMaterial mat = BukkitAcoustics.material(block);
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.BLOCK_PLACE);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), center, p, NoiseModel.Kind.BLOCK_PLACE);
             MobSenses.gameEvent("minecraft:block_place", at.getWorld().getName(),
                     center.getX(), center.getY(), center.getZ(),
                     BukkitSenses.posture(p), mat, BukkitAcoustics.blockId(block), true, env,
@@ -105,20 +105,20 @@ public final class LegacyNoiseListeners implements Listener {
         Location center = at.clone().add(0.5, 0.5, 0.5);
         Material type = block.getType();
         if (type == Material.BELL) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.BELL);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), center, p, NoiseModel.Kind.BELL);
             MobSenses.gameEvent("minecraft:bell_ring", at.getWorld().getName(),
                     center.getX(), center.getY(), center.getZ(),
                     BukkitSenses.posture(p), null, BukkitAcoustics.blockId(block), true, env,
                     p.getUniqueId());
         } else if (type == Material.NOTE_BLOCK || type == Material.JUKEBOX) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.NOTE_BLOCK);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), center, p, NoiseModel.Kind.NOTE_BLOCK);
             MobSenses.gameEvent("minecraft:note_block_play", at.getWorld().getName(),
                     center.getX(), center.getY(), center.getZ(),
                     BukkitSenses.posture(p), null, BukkitAcoustics.blockId(block), true, env,
                     p.getUniqueId());
         } else if (block.getBlockData() instanceof Openable) {
             AcousticMaterial mat = BukkitAcoustics.material(block);
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.DOOR);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), center, p, NoiseModel.Kind.DOOR);
             MobSenses.gameEvent("minecraft:block_open", at.getWorld().getName(),
                     center.getX(), center.getY(), center.getZ(),
                     BukkitSenses.posture(p), mat, BukkitAcoustics.blockId(block), true, env,
@@ -135,7 +135,7 @@ public final class LegacyNoiseListeners implements Listener {
         }
         Location at = e.getInventory().getLocation();
         if (at != null && at.getWorld() != null) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.CONTAINER);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), at, p, NoiseModel.Kind.CONTAINER);
             MobSenses.gameEvent("minecraft:container_open", at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     BukkitSenses.posture(p), null, null, true, env,
@@ -159,7 +159,7 @@ public final class LegacyNoiseListeners implements Listener {
         }
         Location at = e.getEntity().getLocation();
         if (at.getWorld() != null) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.COMBAT);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), at, p, NoiseModel.Kind.COMBAT);
             MobSenses.gameEvent("minecraft:entity_damage", at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     BukkitSenses.posture(p), null, null, true, env,
@@ -178,7 +178,7 @@ public final class LegacyNoiseListeners implements Listener {
         }
         Location at = e.getEntity().getLocation();
         if (at.getWorld() != null) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.PROJECTILE);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), at, p, NoiseModel.Kind.PROJECTILE);
             MobSenses.gameEvent("minecraft:projectile_land", at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     BukkitSenses.posture(p), null, null, true, env,
@@ -194,7 +194,7 @@ public final class LegacyNoiseListeners implements Listener {
         }
         Location at = p.getLocation();
         if (at.getWorld() != null) {
-            double env = BukkitSenses.envMultiplier(at.getWorld(), p, NoiseModel.Kind.EAT);
+            double env = BukkitSenses.envMultiplier(at.getWorld(), at, p, NoiseModel.Kind.EAT);
             MobSenses.gameEvent("minecraft:eat", at.getWorld().getName(),
                     at.getX(), at.getY(), at.getZ(),
                     BukkitSenses.posture(p), null, null, true, env,
@@ -225,7 +225,7 @@ public final class LegacyNoiseListeners implements Listener {
         Block surface = to.clone().subtract(0.0, 0.2, 0.0).getBlock();
         AcousticMaterial mat = BukkitAcoustics.material(surface);
         NoiseModel.Posture posture = BukkitSenses.posture(p);
-        double envMult = BukkitSenses.envMultiplier(to.getWorld(), p, NoiseModel.Kind.STEP);
+        double envMult = BukkitSenses.envMultiplier(to.getWorld(), to, p, NoiseModel.Kind.STEP);
         MobSenses.gameEvent("minecraft:step", to.getWorld().getName(),
                 to.getX(), to.getY(), to.getZ(),
                 posture, mat, BukkitAcoustics.blockId(surface), true, envMult,

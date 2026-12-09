@@ -1,5 +1,6 @@
 package com.kasper.mobsenses.server;
 
+import com.kasper.mobsenses.NoiseModel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -692,9 +693,86 @@ public final class SbwVehicleCompat {
             return FireKind.CANNON;
         }
         if (mgFired) {
-            return FireKind.MG_OR_AUTO;
+            return classifyGunDataFire(vehicle, gunnerOrNull);
         }
         return FireKind.NONE;
+    }
+
+    private static FireKind classifyGunDataFire(Entity vehicle, Entity gunnerOrNull) {
+        String label = activeWeaponLabel(vehicle, gunnerOrNull);
+        if (!label.isEmpty()) {
+            String low = label.toLowerCase(Locale.ROOT);
+            if (NoiseModel.isLaserOrdnanceEntity(low)
+                    || low.contains("laser")
+                    || low.contains("beam")
+                    || low.contains("plasma")
+                    || low.contains("waveforce")) {
+                return FireKind.LASER;
+            }
+            if (NoiseModel.isHeavyOrdnanceEntity(low) || isHeavyWeaponLabel(low)) {
+                return FireKind.CANNON;
+            }
+            return FireKind.MG_OR_AUTO;
+        }
+        String path = entityPath(Worlds.entityTypeId(vehicle.getType()));
+        if ("laser_tower".equals(path) || "waveforce_tower".equals(path) || "prism_tank".equals(path)) {
+            return FireKind.LASER;
+        }
+        if ("mortar".equals(path)
+                || "tow".equals(path)
+                || "type_63".equals(path)
+                || "mk_42".equals(path)
+                || "mle_1934".equals(path)
+                || "bl_132".equals(path)
+                || "plz_05".equals(path)
+                || "fh_77bw".equals(path)
+                || "annihilator".equals(path)) {
+            return FireKind.CANNON;
+        }
+        return FireKind.MG_OR_AUTO;
+    }
+
+    private static boolean isHeavyWeaponLabel(String low) {
+        if (low.contains("missile")
+                || low.contains("atgm")
+                || low.contains("agm")
+                || low.contains("kh_39")
+                || low.contains("kh39")
+                || low.contains("bomb")
+                || low.contains("mk_82")
+                || low.contains("mk_84")
+                || low.contains("sc_250")
+                || low.contains("sc_50")
+                || low.contains("mortar")
+                || low.contains("rocket")
+                || low.contains("howitzer")
+                || low.contains("artillery")
+                || low.contains("grapeshot")
+                || low.contains("swarm_drone")
+                || low.contains("105mm")
+                || low.contains("120mm")
+                || low.contains("125mm")
+                || low.contains("152mm")
+                || low.contains("155mm")
+                || "tow".equals(low)
+                || low.startsWith("tow_")
+                || low.endsWith("_tow")
+                || low.contains("_tow_")) {
+            return true;
+        }
+        if (low.contains("cannon")) {
+            return !low.contains("autocannon")
+                    && !low.contains("auto_cannon")
+                    && !low.contains("small_cannon")
+                    && !low.contains("20mm")
+                    && !low.contains("25mm")
+                    && !low.contains("30mm")
+                    && !low.contains("35mm")
+                    && !low.contains("rotary")
+                    && !low.contains("vulcan")
+                    && !low.contains("gau");
+        }
+        return false;
     }
 
     /**

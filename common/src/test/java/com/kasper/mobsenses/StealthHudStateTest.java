@@ -137,6 +137,20 @@ class StealthHudStateTest {
 
             hud.update(0, 0, 0, false, false, false, 1.0, 6.0, 20.0, 0.0, 11_000L, false, false, 0.0, false, false);
             assertEquals(0, hud.scentPercent(), "Remote preset=off must zero HUD scent even if scent_enabled=true");
+            assertEquals(0, hud.lightPercent(), "Remote preset=off must zero HUD light");
+
+            hud.update(15, 15, 15, false, true, true, 1.0, 6.0, 20.0, 0.0, 16_000L, false, false, 0.0, false, false);
+            assertEquals(0, hud.lightPercent(), "Remote preset=off must zero HUD light even in bright daylight with lantern");
+            assertEquals(0, hud.noisePercent(), "Remote preset=off must zero HUD movement noise");
+
+            java.util.Properties zeroSight = new java.util.Properties();
+            zeroSight.setProperty("v", "1");
+            zeroSight.setProperty("preset", "default");
+            zeroSight.setProperty("sight_range", "0");
+            assertTrue(link.onState(zeroSight));
+
+            hud.update(15, 15, 15, false, false, false, 1.0, 20.0, 20.0, 0.0, 21_000L, false, false, 0.0, false, false);
+            assertEquals(0, hud.lightPercent(), "Remote sight_range=0 must zero HUD light");
         } finally {
             link.resetClientState();
         }
@@ -189,6 +203,58 @@ class StealthHudStateTest {
             if (prevSurfaceScaling != null) {
                 MobSenses.settings().setOption("surface_sound_scaling", prevSurfaceScaling);
             }
+            link.resetClientState();
+        }
+    }
+
+    @Test
+    void crawlingAndSprintingPosturesAndHeldFlashlightMatchModelsOnHud() {
+        ServerLink link = MobSenses.serverLink();
+        link.resetClientState();
+        try {
+            // Crawling movement baseline: ~1.2m / 4% noise (much quieter than walking 29% / 8m)
+            StealthHudState crawlHud = new StealthHudState();
+            crawlHud.update(0, 15, 0, false, false, true, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, true);
+            assertEquals(4, crawlHud.noisePercent(), "Crawling on stone should report ~4% noise");
+            assertEquals(1, crawlHud.audibleRangeBlocks(), "Crawling on stone should report ~1m audible range");
+            assertEquals(19, crawlHud.lightPercent(), "Crawling in daylight should report 19% light");
+
+            // Shift + crawling must never be louder or brighter than crawling alone
+            StealthHudState shiftCrawlHud = new StealthHudState();
+            shiftCrawlHud.update(0, 15, 0, true, false, true, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, true);
+            assertEquals(4, shiftCrawlHud.noisePercent());
+            assertEquals(19, shiftCrawlHud.lightPercent());
+
+            // Sprinting in daylight raises HUD light above standing (73% > 62%)
+            StealthHudState standHud = new StealthHudState();
+            standHud.update(0, 15, 0, false, false, true, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, false);
+            StealthHudState sprintHud = new StealthHudState();
+            sprintHud.update(0, 15, 0, false, true, true, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, false);
+            assertEquals(29, standHud.noisePercent());
+            assertEquals(62, standHud.lightPercent());
+            assertEquals(50, sprintHud.noisePercent());
+            assertEquals(73, sprintHud.lightPercent());
+
+            // Active flashlight (h=15) stays 100% Light standing, crouching, and crawling
+            StealthHudState lightStand = new StealthHudState();
+            StealthHudState lightSneak = new StealthHudState();
+            StealthHudState lightCrawl = new StealthHudState();
+            lightStand.update(0, 0, 15, false, false, false, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, false);
+            lightSneak.update(0, 0, 15, true, false, false, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, false);
+            lightCrawl.update(0, 0, 15, false, false, false, 1.0, 20.0, 20.0, 0.0, 1_000L,
+                    false, false, 0.0, false, false, 1.0, true);
+            assertEquals(100, lightStand.lightPercent());
+            assertEquals(100, lightSneak.lightPercent());
+            assertEquals(100, lightCrawl.lightPercent());
+            assertEquals("gui.mobsenses.hud.exposed", lightSneak.statusKey());
+            assertEquals("gui.mobsenses.hud.exposed", lightCrawl.statusKey());
+        } finally {
             link.resetClientState();
         }
     }

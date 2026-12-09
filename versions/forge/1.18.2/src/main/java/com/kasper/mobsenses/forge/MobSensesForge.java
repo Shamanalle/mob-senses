@@ -11,10 +11,12 @@ import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.VanillaGameEvent;
+import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
@@ -60,6 +62,7 @@ public final class MobSensesForge {
             }
         });
         MinecraftForge.EVENT_BUS.addListener(MobSensesForge::gameEvent);
+        MinecraftForge.EVENT_BUS.addListener(MobSensesForge::livingVisibility);
         if (FMLEnvironment.dist.isClient()) {
             ForgeClientHooks.register(context);
         }
@@ -86,6 +89,20 @@ public final class MobSensesForge {
                     level.getBlockState(pos));
         } catch (Throwable t) {
             ModLog.failure("Reading a game event", t);
+        }
+    }
+
+    private static void livingVisibility(LivingEvent.LivingVisibilityEvent e) {
+        try {
+            LivingEntity entity = e.getEntityLiving();
+            if (entity != null) {
+                double mod = ServerHearing.visibilityModifierFor(entity, e.getLookingEntity());
+                if (mod < 1.0) {
+                    e.modifyVisibility(mod);
+                }
+            }
+        } catch (Throwable t) {
+            ModLog.failure("Computing entity visibility", t);
         }
     }
 }

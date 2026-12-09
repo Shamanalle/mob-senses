@@ -23,6 +23,9 @@ public final class SightModel {
     /** Maximum visibility multiplier when holding a bright light source while sprinting. */
     public static final double MAX_VISIBILITY_FACTOR = 3.75;
 
+    /** Ambient light visibility floor in pitch darkness before posture scaling. */
+    private static final double DARK_AMBIENT_FLOOR = 0.35;
+
     private static final String[] PRIMARY_ON_KEYS = {
             "ison", "is_on", "active", "enabled", "lit", "on"
     };
@@ -104,7 +107,8 @@ public final class SightModel {
                 || name.contains("campfire")) {
             return 14;
         }
-        if (name.contains("candle") || name.contains("amethyst") || name.contains("sculk_catalyst")
+        if (name.contains("candle") || name.contains("amethyst_cluster") || name.contains("amethyst_bud")
+                || name.contains("sculk_catalyst")
                 || name.contains("spectral_arrow") || name.contains("blaze_rod") || name.contains("blaze_powder")) {
             return 5;
         }
@@ -209,7 +213,10 @@ public final class SightModel {
                 || name.contains("_off")
                 || name.contains("dead")
                 || name.contains("empty")
-                || name.contains("broken");
+                || name.contains("broken")
+                || name.contains("torchflower")
+                || (name.contains("unlit") && !name.contains("sunlit"))
+                || name.contains("extinguished");
     }
 
     private static boolean isFlashlightName(String name) {
@@ -568,7 +575,9 @@ public final class SightModel {
         int h = (cfg != null && !cfg.heldLightEnabled()) ? 0 : clampLight(heldLight);
         int effectiveLight = Math.max(Math.max(b, s), h);
         boolean darknessStealth = cfg == null || cfg.darknessStealthEnabled();
-        double ambient = darknessStealth ? (0.35 + 0.65 * (effectiveLight / 15.0)) : 1.0;
+        double ambient = darknessStealth
+                ? (DARK_AMBIENT_FLOOR + (1.0 - DARK_AMBIENT_FLOOR) * (effectiveLight / 15.0))
+                : 1.0;
         double bonusWeight = cfg != null ? cfg.heldLightBonus() : 0.50;
         double heldBonus = h > 0 ? (bonusWeight * (h / 15.0)) : 0.0;
         return ambient + heldBonus;
@@ -576,11 +585,32 @@ public final class SightModel {
 
     /** Posture multiplier for visual detection: sneaking lowers profile, sprinting attracts attention. */
     public static double postureFactor(boolean sneaking, boolean sprinting) {
-        return postureFactor(sneaking, sprinting, MobSenses.settings());
+        return postureFactor(sneaking, false, sprinting, MobSenses.settings());
     }
 
     /** Posture multiplier using an explicit {@link ServerSettings} instance. */
     public static double postureFactor(boolean sneaking, boolean sprinting, ServerSettings cfg) {
+        return postureFactor(sneaking, false, sprinting, cfg);
+    }
+
+    /** Posture multiplier for visual detection supporting crawling/prone, sneaking, and sprinting. */
+    public static double postureFactor(boolean sneaking, boolean crawling, boolean sprinting) {
+        return postureFactor(sneaking, crawling, sprinting, MobSenses.settings());
+    }
+
+    /**
+     * Posture multiplier using an explicit {@link ServerSettings} instance, supporting crawling/prone
+     * ({@code 0.75x} of {@link ServerSettings#sneakSightMultiplier()}, default {@code 0.45}), sneaking,
+     * and sprinting.
+     */
+    public static double postureFactor(boolean sneaking, boolean crawling, boolean sprinting, ServerSettings cfg) {
+        if (crawling) {
+            if (cfg != null && !cfg.darknessStealthEnabled()) {
+                return 1.00;
+            }
+            double sneakMult = cfg != null ? cfg.sneakSightMultiplier() : 0.60;
+            return Math.min(sneakMult, sneakMult * 0.75);
+        }
         if (sneaking) {
             if (cfg != null && !cfg.darknessStealthEnabled()) {
                 return 1.00;
@@ -596,16 +626,54 @@ public final class SightModel {
     /** Combined visibility multiplier in {@code [MIN_VISIBILITY_FACTOR, MAX_VISIBILITY_FACTOR]}. */
     public static double visibilityFactor(int blockLight, int skyLight, int heldLight,
                                           boolean sneaking, boolean sprinting) {
-        return visibilityFactor(blockLight, skyLight, heldLight, sneaking, sprinting, MobSenses.settings());
+        return visibilityFactor(blockLight, skyLight, heldLight, sneaking, false, sprinting, MobSenses.settings());
     }
 
     /** Combined visibility multiplier using an explicit {@link ServerSettings} instance. */
     public static double visibilityFactor(int blockLight, int skyLight, int heldLight,
                                           boolean sneaking, boolean sprinting, ServerSettings cfg) {
-        double minVis = (cfg != null && !cfg.darknessStealthEnabled())
+        return visibilityFactor(blockLight, skyLight, heldLight, sneaking, false, sprinting, cfg);
+    }
+
+    /** Combined visibility multiplier supporting crawling/prone, sneaking, and sprinting. */
+    public static double visibilityFactor(int blockLight, int skyLight, int heldLight,
+                                          boolean sneaking, boolean crawling, boolean sprinting) {
+        return visibilityFactor(blockLight, skyLight, heldLight, sneaking, crawling, sprinting, MobSenses.settings());
+    }
+
+    /**
+     * Combined visibility multiplier using an explicit {@link ServerSettings} instance.
+     * <p>
+     * Separates the ambient world silhouette (which shrinks when crouching or crawling) from self-emitted
+     * held light (flashlights, headlamps, torches, lanterns), so crouching or crawling never dims an
+     * active light source below its own brightness while preserving exact ambient stealth math when no
+     * light is held.
+     */
+    public static double visibilityFactor(int blockLight, int skyLight, int heldLight,
+                                          boolean sneaking, boolean crawling, boolean sprinting,
+                                          ServerSettings cfg) {
+        int b = clampLight(blockLight);
+        int s = clampLight(skyLight);
+        int h = (cfg != null && !cfg.heldLightEnabled()) ? 0 : clampLight(heldLight);
+        boolean darknessStealth = cfg == null || cfg.darknessStealthEnabled();
+        double ambientWorld = darknessStealth
+                ? (DARK_AMBIENT_FLOOR + (1.0 - DARK_AMBIENT_FLOOR) * (Math.max(b, s) / 15.0))
+                : 1.0;
+        double heldSelf = h > 0
+                ? (darknessStealth ? (DARK_AMBIENT_FLOOR + (1.0 - DARK_AMBIENT_FLOOR) * (h / 15.0)) : 1.0)
+                : 0.0;
+        double bonusWeight = cfg != null ? cfg.heldLightBonus() : 0.50;
+        double heldBonus = h > 0 ? (bonusWeight * (h / 15.0)) : 0.0;
+        double posture = postureFactor(sneaking, crawling, sprinting, cfg);
+        double raw;
+        if (posture <= 1.0) {
+            raw = Math.max(ambientWorld * posture, heldSelf) + heldBonus;
+        } else {
+            raw = (Math.max(ambientWorld, heldSelf) + heldBonus) * posture;
+        }
+        double minVis = !darknessStealth
                 ? 1.0
                 : (cfg != null ? cfg.darknessMinVisibility() : MIN_VISIBILITY_FACTOR);
-        double raw = lightFactor(blockLight, skyLight, heldLight, cfg) * postureFactor(sneaking, sprinting, cfg);
         return Math.max(minVis, Math.min(MAX_VISIBILITY_FACTOR, raw));
     }
 
@@ -615,14 +683,32 @@ public final class SightModel {
      */
     public static double effectiveSightRange(double baseRange, int blockLight, int skyLight, int heldLight,
                                              boolean sneaking, boolean sprinting, Preset preset) {
+        return effectiveSightRange(baseRange, blockLight, skyLight, heldLight,
+                sneaking, false, sprinting, preset, MobSenses.settings());
+    }
+
+    /**
+     * Effective distance (in blocks) at which a mob can see a player, including crawling/prone posture.
+     */
+    public static double effectiveSightRange(double baseRange, int blockLight, int skyLight, int heldLight,
+                                             boolean sneaking, boolean crawling, boolean sprinting, Preset preset) {
+        return effectiveSightRange(baseRange, blockLight, skyLight, heldLight,
+                sneaking, crawling, sprinting, preset, MobSenses.settings());
+    }
+
+    /**
+     * Effective distance (in blocks) at which a mob can see a player using an explicit {@link ServerSettings}.
+     */
+    public static double effectiveSightRange(double baseRange, int blockLight, int skyLight, int heldLight,
+                                             boolean sneaking, boolean crawling, boolean sprinting,
+                                             Preset preset, ServerSettings cfg) {
         if (baseRange <= 0.0 || preset == null || preset == Preset.OFF) {
             return Math.max(0.0, baseRange);
         }
-        ServerSettings cfg = MobSenses.settings();
         double minVis = (cfg != null && !cfg.darknessStealthEnabled())
                 ? 1.0
                 : (cfg != null ? cfg.darknessMinVisibility() : MIN_VISIBILITY_FACTOR);
-        double factor = visibilityFactor(blockLight, skyLight, heldLight, sneaking, sprinting, cfg);
+        double factor = visibilityFactor(blockLight, skyLight, heldLight, sneaking, crawling, sprinting, cfg);
         double scaled = 1.0 + (factor - 1.0) * preset.sight();
         return Math.max(2.0, baseRange * Math.max(minVis, scaled));
     }
@@ -648,12 +734,44 @@ public final class SightModel {
      */
     public static int lightExposurePercent(
             int blockLight, int skyLight, int heldLight, boolean sneaking, boolean invisible, ServerSettings cfg) {
-        int effectiveHeld = (cfg != null && !cfg.heldLightEnabled()) ? 0 : heldLight;
-        double vis = visibilityFactor(blockLight, skyLight, effectiveHeld, sneaking, false, cfg);
+        return lightExposurePercent(blockLight, skyLight, heldLight, sneaking, false, false, invisible, cfg);
+    }
+
+    /**
+     * Light exposure percentage ({@code 0..100}) for the client Stealth HUD supporting crawling and sprinting.
+     */
+    public static int lightExposurePercent(
+            int blockLight, int skyLight, int heldLight,
+            boolean sneaking, boolean crawling, boolean sprinting, boolean invisible) {
+        return lightExposurePercent(blockLight, skyLight, heldLight,
+                sneaking, crawling, sprinting, invisible, MobSenses.settings());
+    }
+
+    /**
+     * Light exposure percentage ({@code 0..100}) for the client Stealth HUD supporting crawling, sprinting,
+     * and explicit {@link ServerSettings}. Returns {@code 0} when the preset is {@link Preset#OFF} or
+     * {@link ServerSettings#sightRange()} is disabled ({@code <= 0}).
+     */
+    public static int lightExposurePercent(
+            int blockLight, int skyLight, int heldLight,
+            boolean sneaking, boolean crawling, boolean sprinting,
+            boolean invisible, ServerSettings cfg) {
+        if (cfg != null && (cfg.preset() == Preset.OFF || cfg.sightRange() <= 0.0)) {
+            return 0;
+        }
+        int effectiveHeld = (cfg != null && !cfg.heldLightEnabled()) ? 0 : clampLight(heldLight);
+        double vis = visibilityFactor(blockLight, skyLight, effectiveHeld, sneaking, crawling, sprinting, cfg);
         if (invisible && effectiveHeld <= 0) {
             vis *= 0.15;
         }
-        double normalized = (vis - MIN_VISIBILITY_FACTOR) / (1.50 - MIN_VISIBILITY_FACTOR);
+        boolean darknessStealth = cfg == null || cfg.darknessStealthEnabled();
+        double minVis = darknessStealth
+                ? (cfg != null ? cfg.darknessMinVisibility() : MIN_VISIBILITY_FACTOR)
+                : MIN_VISIBILITY_FACTOR;
+        double bonusWeight = cfg != null ? cfg.heldLightBonus() : 0.50;
+        double maxVis = Math.max(1.0, 1.0 + bonusWeight);
+        double span = maxVis - minVis;
+        double normalized = span > 1.0e-6 ? (vis - minVis) / span : (vis >= maxVis ? 1.0 : 0.0);
         return (int) Math.round(Math.max(0.0, Math.min(1.0, normalized)) * 100.0);
     }
 

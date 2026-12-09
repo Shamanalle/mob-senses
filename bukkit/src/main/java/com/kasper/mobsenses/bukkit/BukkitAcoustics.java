@@ -5,12 +5,14 @@ import com.kasper.mobsenses.RayBundle;
 import com.kasper.mobsenses.TacticalTargets;
 import com.kasper.mobsenses.VoxelRay;
 import org.bukkit.Keyed;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.Waterlogged;
+import org.bukkit.util.BoundingBox;
 
 import java.lang.reflect.Method;
 import java.util.Locale;
@@ -190,6 +192,147 @@ public final class BukkitAcoustics {
                 sx, sy, sz, tx, ty, tz);
     }
 
+    /**
+     * Optical line-of-sight check between {@code from} and {@code to} for held-light detection
+     * and directional flashlight beams. Passes air, liquids, clear/stained glass, open doors/gates,
+     * bars, fences, chains, grates, and up to 1 leaf block, while blocking tinted glass, closed
+     * doors/trapdoors, solid occluding blocks, and {@code >= 2} dense leaf blocks.
+     */
+    public static boolean hasLightLineOfSight(World world, Location from, Location to) {
+        if (world == null || from == null || to == null) {
+            return false;
+        }
+        if (from.getWorld() != null && from.getWorld() != world) {
+            return false;
+        }
+        if (to.getWorld() != null && to.getWorld() != world) {
+            return false;
+        }
+        return hasLightLineOfSight(
+                world,
+                from.getX(), from.getY(), from.getZ(),
+                to.getX(), to.getY(), to.getZ());
+    }
+
+    public static boolean hasLightLineOfSight(
+            World world, double sx, double sy, double sz, double ex, double ey, double ez) {
+        if (world == null) {
+            return false;
+        }
+        int startX = (int) Math.floor(sx);
+        int startY = (int) Math.floor(sy);
+        int startZ = (int) Math.floor(sz);
+        int endX = (int) Math.floor(ex);
+        int endY = (int) Math.floor(ey);
+        int endZ = (int) Math.floor(ez);
+        if (startX == endX && startY == endY && startZ == endZ) {
+            return true;
+        }
+        final boolean[] blocked = {false};
+        final int[] leafBlocks = {0};
+        VoxelRay.walk(sx, sy, sz, ex, ey, ez, 96, (x, y, z) -> {
+            boolean endpoint = (x == startX && y == startY && z == startZ)
+                    || (x == endX && y == endY && z == endZ);
+            Block block = world.getBlockAt(x, y, z);
+            Material type = block.getType();
+            if (type == null || type.isAir() || isLiquidMaterial(type)) {
+                return false;
+            }
+            String lower = type.name().toLowerCase(Locale.ROOT);
+            boolean isDoorOrTrapdoor = lower.endsWith("_door")
+                    || "door".equals(lower)
+                    || lower.contains("trapdoor");
+            if (endpoint && !isDoorOrTrapdoor) {
+                return false;
+            }
+            try {
+                BlockData data = block.getBlockData();
+                if (data instanceof Openable && ((Openable) data).isOpen()) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+            boolean passable = !type.isSolid();
+            if (!passable) {
+                try {
+                    passable = block.isPassable();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (passable) {
+                return false;
+            }
+            if (lower.contains("tinted_glass")) {
+                blocked[0] = true;
+                return true;
+            }
+            if (lower.contains("glass")) {
+                return false;
+            }
+            if (lower.contains("iron_bars")
+                    || lower.contains("_bars")
+                    || lower.contains("fence")
+                    || lower.contains("grate")
+                    || (lower.contains("chain") && !lower.contains("command_block"))) {
+                return false;
+            }
+            if (lower.contains("leaves")) {
+                if (++leafBlocks[0] >= 2) {
+                    blocked[0] = true;
+                    return true;
+                }
+                return false;
+            }
+            try {
+                BoundingBox bb = block.getBoundingBox();
+                if (bb != null && bb.getVolume() > 0.0
+                        && !VoxelRay.intersects(
+                                sx, sy, sz, ex, ey, ez,
+                                bb.getMinX(), bb.getMinY(), bb.getMinZ(),
+                                bb.getMaxX(), bb.getMaxY(), bb.getMaxZ())) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (isDoorOrTrapdoor
+                    || type.isOccluding()
+                    || lower.contains("slab")
+                    || lower.contains("stairs")
+                    || lower.contains("wall")) {
+                blocked[0] = true;
+                return true;
+            }
+            return false;
+        });
+        return !blocked[0];
+    }
+
+    /**
+     * Whether {@code block} is passable non-liquid foliage or decor (such as tall grass, flowers,
+     * torches, vines, or buttons) that should fall through to the supporting floor block for footsteps.
+     */
+    public static boolean isPassableFoliageOrDecor(Block block) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type == null || type.isAir() || isLiquidMaterial(type)) {
+            return false;
+        }
+        String lower = type.name().toLowerCase(Locale.ROOT);
+        if (lower.contains("carpet") || lower.contains("wool") || "snow".equals(lower)) {
+            return false;
+        }
+        if (!type.isSolid()) {
+            return true;
+        }
+        try {
+            return block.isPassable();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** Whether {@code (x, y, z)} contains water or waterlogged blocks (excluding lava). */
     public static boolean isWaterAt(World world, int x, int y, int z) {
         if (world == null) {
@@ -218,13 +361,11 @@ public final class BukkitAcoustics {
         return false;
     }
 
-    /** Whether {@code (x, y, z)} is exposed to rain under the sky in a wet biome. */
-    public static boolean isSkyExposedRain(World world, int x, int y, int z) {
-        if (world == null || !world.hasStorm() || world.getEnvironment() != World.Environment.NORMAL) {
+    private static boolean isWetBiome(Block at) {
+        if (at == null) {
             return false;
         }
         try {
-            Block at = world.getBlockAt(x, y, z);
             if (at.getHumidity() <= 0.0 || at.getTemperature() < 0.15) {
                 return false;
             }
@@ -238,6 +379,63 @@ public final class BukkitAcoustics {
                         return false;
                     }
                 }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Whether {@code (x, y, z)} is exposed to the open sky (or bright outdoor canopy) in the Overworld. */
+    public static boolean isSkyExposedAt(World world, int x, int y, int z) {
+        if (world == null || world.getEnvironment() != World.Environment.NORMAL) {
+            return false;
+        }
+        try {
+            if ((y + 1) >= world.getHighestBlockYAt(x, z)) {
+                return true;
+            }
+            int feetSky = world.getBlockAt(x, y, z).getLightFromSky();
+            int aboveSky = world.getBlockAt(x, y + 1, z).getLightFromSky();
+            return Math.max(feetSky, aboveSky) >= 12;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Whether outdoor rain should muffle sounds originating at {@code (x, y, z)}. */
+    public static boolean isRainMufflingAt(World world, int x, int y, int z) {
+        if (world == null || !world.hasStorm() || world.getEnvironment() != World.Environment.NORMAL) {
+            return false;
+        }
+        if (!isSkyExposedAt(world, x, y, z)) {
+            return false;
+        }
+        try {
+            return isWetBiome(world.getBlockAt(x, y, z));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Whether outdoor thunderstorms should muffle sounds originating at {@code (x, y, z)}. */
+    public static boolean isThunderMufflingAt(World world, int x, int y, int z) {
+        return world != null
+                && world.hasStorm()
+                && world.isThundering()
+                && world.getEnvironment() == World.Environment.NORMAL
+                && isSkyExposedAt(world, x, y, z);
+    }
+
+    /** Whether {@code (x, y, z)} is exposed to rain under the sky in a wet biome. */
+    public static boolean isSkyExposedRain(World world, int x, int y, int z) {
+        if (world == null || !world.hasStorm() || world.getEnvironment() != World.Environment.NORMAL) {
+            return false;
+        }
+        try {
+            Block at = world.getBlockAt(x, y, z);
+            if (!isWetBiome(at)) {
+                return false;
             }
             return (y + 1) >= world.getHighestBlockYAt(x, z);
         } catch (Throwable ignored) {

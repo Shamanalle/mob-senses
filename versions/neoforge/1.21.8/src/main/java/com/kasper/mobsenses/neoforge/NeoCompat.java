@@ -2,6 +2,8 @@ package com.kasper.mobsenses.neoforge;
 
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
+import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 
 import java.lang.reflect.Method;
 
@@ -35,6 +37,10 @@ final class NeoCompat {
             }
         } catch (ReflectiveOperationException ignored) {
         }
+    }
+
+    static LivingEntity newTarget(LivingChangeTargetEvent event) {
+        return event.getNewAboutToBeSetTarget();
     }
 
     private static Method find(String owner) {

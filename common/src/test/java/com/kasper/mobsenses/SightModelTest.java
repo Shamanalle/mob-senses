@@ -270,4 +270,125 @@ class SightModelTest {
             prev = cur;
         }
     }
+
+    @Test
+    void heldLightIsNotDimmedByCrouchingOrCrawlingWhileAmbientStealthPreservesMath() {
+        ServerSettings cfg = new ServerSettings(null);
+
+        // h = 0 preserves exact standing/sneaking math and adds lower crawling silhouette (0.45x)
+        assertEquals(0.35, SightModel.visibilityFactor(0, 0, 0, false, false, false, cfg), 1e-9);
+        assertEquals(0.21, SightModel.visibilityFactor(0, 0, 0, true, false, false, cfg), 1e-9);
+        assertEquals(0.20, SightModel.visibilityFactor(0, 0, 0, false, true, false, cfg), 1e-9);
+        assertEquals(1.00, SightModel.visibilityFactor(0, 15, 0, false, false, false, cfg), 1e-9);
+        assertEquals(0.60, SightModel.visibilityFactor(0, 15, 0, true, false, false, cfg), 1e-9);
+        assertEquals(0.45, SightModel.visibilityFactor(0, 15, 0, false, true, false, cfg), 1e-9);
+        assertEquals(0.45, SightModel.visibilityFactor(0, 15, 0, true, true, false, cfg), 1e-9,
+                "Crawling + sneaking must stay at crawling profile");
+        assertEquals(1.15, SightModel.visibilityFactor(0, 15, 0, false, false, true, cfg), 1e-9);
+
+        // h = 15 (flashlight / lantern / headlamp): 1.50x, 100%, 24.0m whether standing, crouching, or crawling
+        for (int sky : new int[]{0, 15}) {
+            assertEquals(1.50, SightModel.visibilityFactor(0, sky, 15, false, false, false, cfg), 1e-9);
+            assertEquals(1.50, SightModel.visibilityFactor(0, sky, 15, true, false, false, cfg), 1e-9);
+            assertEquals(1.50, SightModel.visibilityFactor(0, sky, 15, false, true, false, cfg), 1e-9);
+            assertEquals(100, SightModel.lightExposurePercent(0, sky, 15, false, false, false, false, cfg));
+            assertEquals(100, SightModel.lightExposurePercent(0, sky, 15, true, false, false, false, cfg));
+            assertEquals(100, SightModel.lightExposurePercent(0, sky, 15, false, true, false, false, cfg));
+            assertEquals(24.0, SightModel.effectiveSightRange(16.0, 0, sky, 15, false, false, false, Preset.DEFAULT, cfg), 1e-9);
+            assertEquals(24.0, SightModel.effectiveSightRange(16.0, 0, sky, 15, true, false, false, Preset.DEFAULT, cfg), 1e-9);
+            assertEquals(24.0, SightModel.effectiveSightRange(16.0, 0, sky, 15, false, true, false, Preset.DEFAULT, cfg), 1e-9);
+        }
+
+        // h = 10 (weak flashlight) in darkness stays consistent across standing/crouching/crawling (> 16m)
+        double weakStand = SightModel.effectiveSightRange(16.0, 0, 0, 10, false, false, false, Preset.DEFAULT, cfg);
+        double weakSneak = SightModel.effectiveSightRange(16.0, 0, 0, 10, true, false, false, Preset.DEFAULT, cfg);
+        double weakCrawl = SightModel.effectiveSightRange(16.0, 0, 0, 10, false, true, false, Preset.DEFAULT, cfg);
+        assertEquals(weakStand, weakSneak, 1e-9);
+        assertEquals(weakStand, weakCrawl, 1e-9);
+        assertTrue(weakStand > 17.5 && weakStand < 18.2, "Expected ~17.87m weak flashlight range, got " + weakStand);
+        assertEquals(71, SightModel.lightExposurePercent(0, 0, 10, false, false, false, false, cfg));
+        assertEquals(71, SightModel.lightExposurePercent(0, 0, 10, true, false, false, false, cfg));
+        assertEquals(71, SightModel.lightExposurePercent(0, 0, 10, false, true, false, false, cfg));
+
+        // h = 5 (candle) in daylight: crouching/crawling shrinks ambient silhouette down to candle brightness floor
+        double candleDayStand = SightModel.visibilityFactor(0, 15, 5, false, false, false, cfg);
+        double candleDaySneak = SightModel.visibilityFactor(0, 15, 5, true, false, false, cfg);
+        double candleDayCrawl = SightModel.visibilityFactor(0, 15, 5, false, true, false, cfg);
+        double candleDarkFloor = SightModel.visibilityFactor(0, 0, 5, false, false, false, cfg);
+        assertTrue(candleDayStand > candleDaySneak && candleDaySneak > candleDayCrawl);
+        assertEquals(candleDarkFloor, candleDayCrawl, 1e-9,
+                "Crawling in daylight with candle must never dim below candle's own self-light");
+
+        // Custom sneak_sight_multiplier scales crawling proportionally (0.75x) and never exceeds sneaking
+        assertTrue(cfg.setOption("sneak_sight_multiplier", "0.80"));
+        assertEquals(0.60, SightModel.postureFactor(false, true, false, cfg), 1e-9);
+        assertTrue(cfg.setOption("sneak_sight_multiplier", "0.40"));
+        assertEquals(0.30, SightModel.postureFactor(false, true, false, cfg), 1e-9);
+    }
+
+    @Test
+    void lightExposurePercentHandlesPresetOffZeroSightRangeSprintingAndCustomNormalization() {
+        ServerSettings cfg = new ServerSettings(null);
+
+        // Sprinting in daylight raises HUD light above standing; crawling drops below sneaking
+        int dayCrawl = SightModel.lightExposurePercent(0, 15, 0, false, true, false, false, cfg);
+        int daySneak = SightModel.lightExposurePercent(0, 15, 0, true, false, false, false, cfg);
+        int dayStand = SightModel.lightExposurePercent(0, 15, 0, false, false, false, false, cfg);
+        int daySprint = SightModel.lightExposurePercent(0, 15, 0, false, false, true, false, cfg);
+        assertEquals(19, dayCrawl);
+        assertEquals(31, daySneak);
+        assertEquals(62, dayStand);
+        assertEquals(73, daySprint);
+
+        // Preset.OFF and sight_range <= 0 zero out HUD light completely
+        cfg.setPreset(Preset.OFF);
+        assertEquals(0, SightModel.lightExposurePercent(15, 15, 15, false, false, true, false, cfg));
+        cfg.setPreset(Preset.DEFAULT);
+        assertTrue(cfg.setOption("sight_range", "0"));
+        assertEquals(0, SightModel.lightExposurePercent(15, 15, 15, false, false, true, false, cfg));
+        assertTrue(cfg.setOption("sight_range", "16"));
+
+        // Dynamic normalization against custom darkness_min_visibility and held_light_bonus
+        assertTrue(cfg.setOption("darkness_min_visibility", "0.30"));
+        assertTrue(cfg.setOption("held_light_bonus", "1.0"));
+        assertEquals(0, SightModel.lightExposurePercent(0, 0, 0, false, true, false, false, cfg));
+        assertEquals(100, SightModel.lightExposurePercent(0, 0, 15, false, true, false, false, cfg));
+        assertEquals(41, SightModel.lightExposurePercent(0, 15, 0, false, false, false, false, cfg));
+
+        // Zero-span guard (darkness_min_visibility=1.0, held_light_bonus=0.0) never produces NaN
+        assertTrue(cfg.setOption("darkness_min_visibility", "1.0"));
+        assertTrue(cfg.setOption("held_light_bonus", "0.0"));
+        assertEquals(100, SightModel.lightExposurePercent(0, 15, 0, false, false, false, false, cfg));
+        assertEquals(0, SightModel.lightExposurePercent(0, 15, 0, false, false, false, true, cfg));
+    }
+
+    @Test
+    void torchflowerUnlitItemsAndNonGlowingAmethystDoNotEmitHeldLight() {
+        String[] nonGlowingItems = {
+                "minecraft:torchflower",
+                "minecraft:torchflower_seeds",
+                "minecraft:potted_torchflower",
+                "mod:unlit_torch",
+                "mod:unlit_lantern",
+                "mod:unlit_campfire",
+                "mod:campfire_unlit",
+                "mod:extinguished_torch",
+                "mod:extinguished_campfire",
+                "minecraft:amethyst_shard",
+                "minecraft:amethyst_block",
+                "minecraft:budding_amethyst",
+                "curios:amethyst_ring",
+                "mod:amethyst_charm"
+        };
+        for (String id : nonGlowingItems) {
+            assertEquals(0, SightModel.heldItemLight(id), "False-positive held light must return 0: " + id);
+        }
+
+        // True glowing amethyst buds/clusters and real lit items still emit light
+        assertEquals(5, SightModel.heldItemLight("minecraft:amethyst_cluster"));
+        assertEquals(5, SightModel.heldItemLight("minecraft:large_amethyst_bud"));
+        assertEquals(5, SightModel.heldItemLight("minecraft:medium_amethyst_bud"));
+        assertEquals(5, SightModel.heldItemLight("minecraft:small_amethyst_bud"));
+        assertEquals(15, SightModel.heldItemLight("mod:sunlit_lantern"));
+    }
 }

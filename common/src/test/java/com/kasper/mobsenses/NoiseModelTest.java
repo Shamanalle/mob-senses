@@ -496,4 +496,108 @@ class NoiseModelTest {
         assertFalse(NoiseModel.isHeavyOrdnanceEntity("minecraft:firework_rocket"));
         assertFalse(NoiseModel.isLaserOrdnanceEntity("superbwarfare:laser_tower"));
     }
+
+    @Test
+    void crawlingPostureReducesStepAndEatNoiseBelowSneaking() {
+        ServerSettings cfg = new ServerSettings(null);
+        assertEquals(0.15, NoiseModel.Posture.CRAWLING.factor(), 1e-9);
+
+        double crawlStone = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.STONE, "minecraft:stone", cfg);
+        double sneakStone = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.SNEAKING, AcousticMaterial.STONE, "minecraft:stone", cfg);
+        double crawlGravel = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.EARTH, "minecraft:gravel", cfg);
+        double crawlWood = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.WOOD, "minecraft:oak_planks", cfg);
+        double crawlSoft = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.SOFT, "minecraft:moss_block", cfg);
+        double crawlWool = NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.WOOL, "minecraft:white_wool", cfg);
+
+        assertEquals(1.2, crawlStone, 1e-6);
+        assertEquals(1.8, crawlGravel, 1e-6);
+        assertEquals(1.26, crawlWood, 1e-6);
+        assertTrue(crawlStone < sneakStone, "Crawling must be quieter than sneaking");
+        assertTrue(crawlSoft < NoiseModel.MIN_AUDIBLE_RANGE, "Crawling on soft surfaces falls below audible threshold");
+        assertTrue(crawlWool < NoiseModel.MIN_AUDIBLE_RANGE, "Crawling on wool falls below audible threshold");
+        assertTrue(crawlStone * cfg.weatherMultiplier(true, false) < NoiseModel.MIN_AUDIBLE_RANGE,
+                "Crawling on stone in rain falls below audible threshold");
+        assertTrue(crawlStone * (1.0 - cfg.featherFallingMuffling()) < NoiseModel.MIN_AUDIBLE_RANGE,
+                "Crawling on stone with Feather Falling falls below audible threshold");
+
+        // Custom sneak_step_multiplier: crawling scales at 0.60x and is never louder than sneaking
+        assertTrue(cfg.setOption("sneak_step_multiplier", "0.50"));
+        assertEquals(2.4, NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.STONE, "minecraft:stone", cfg), 1e-6);
+        assertTrue(cfg.setOption("sneak_step_multiplier", "0.10"));
+        assertEquals(0.48, NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.STONE, "minecraft:stone", cfg), 1e-6);
+        assertTrue(cfg.setOption("sneak_step_multiplier", "0.0"));
+        assertEquals(0.0, NoiseModel.baseRange(
+                "minecraft:step", NoiseModel.Posture.CRAWLING, AcousticMaterial.STONE, "minecraft:stone", cfg), 1e-6);
+
+        // Eating while crawling gets the same 0.6x muffling as sneaking
+        double eatWalk = NoiseModel.baseRange("minecraft:eat", NoiseModel.Posture.WALKING, null, null, cfg);
+        double eatSneak = NoiseModel.baseRange("minecraft:eat", NoiseModel.Posture.SNEAKING, null, null, cfg);
+        double eatCrawl = NoiseModel.baseRange("minecraft:eat", NoiseModel.Posture.CRAWLING, null, null, cfg);
+        assertEquals(eatSneak, eatCrawl, 1e-9);
+        assertEquals(eatWalk * 0.6, eatCrawl, 1e-9);
+    }
+
+    @Test
+    void anvilRenamedFirearmsAndLoreCannotSpoofSuppressors() {
+        // Pre-1.20.5 SNBT display:{Name:..., Lore:[...]}
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{display:{Name:'{\"text\":\"Silenced AK-47\"}'},GunId:\"tacz:ak47\"}"));
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{display:{Name:\"{\\\"text\\\":\\\"Suppressor VSS\\\"}\",Lore:['{\"text\":\"subsonic pbs_1\"}']},GunId:\"tacz:ak47\"}"));
+
+        // MC 1.20.5+ DataComponentMap custom_name & lore
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{minecraft:custom_name=>literal{Silenced AK}, minecraft:custom_data=>CustomData[{GunId:\"tacz:ak47\"}]}"));
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{minecraft:custom_name=>empty[siblings=[literal{Suppressor}]], minecraft:lore=>ItemLore[lines=[literal{vss subsonic}], styledLines=[literal{vss subsonic}]], minecraft:custom_data=>CustomData[{GunId:\"tacz:ak47\"}]}"));
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "[minecraft:custom_name='\"Silenced\"',minecraft:lore=['\"Suppressor\"'],minecraft:custom_data={GunId:\"tacz:ak47\"}]"));
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{custom_name=Silenced, lore=[\"as_val\",\"pbs_1\"], GunId:\"tacz:ak47\"}"));
+
+        // SBW anvil rename attempting to spoof legacy Barrel:2 suppressor
+        assertFalse(NoiseModel.isSilencedFirearm(
+                "superbwarfare:m4a1",
+                "{minecraft:custom_name=>literal{Barrel:2 Silenced}, Attachment:{Barrel:1}}"));
+
+        // Real suppressors STILL work even when the weapon is renamed with quotes/apostrophes in an anvil
+        assertTrue(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{display:{Name:'{\"text\":\"Loud Boomer\"}'},AttachmentMUZZLE:{id:\"tacz:muzzle_silence_phantom_s1\"}}"));
+        assertTrue(NoiseModel.isSilencedFirearm(
+                "tacz:modern_kinetic_gun",
+                "{minecraft:custom_name=>literal{Bob's \"Silenced\" Rifle}, minecraft:custom_data=>CustomData[{AttachmentMUZZLE:{id:\"tacz:muzzle_silence_phantom_s1\"}}]}"));
+        assertTrue(NoiseModel.isSilencedFirearm(
+                "superbwarfare:m4a1",
+                "{minecraft:custom_name=>literal{Loud Rifle}, Attachment:{Barrel:2}}"));
+    }
+
+    @Test
+    void elytraGlideAndTeleportIgnoreStepPostureAndFloorSurface() {
+        ServerSettings cfg = new ServerSettings(null);
+        for (String ev : new String[]{"minecraft:elytra_glide", "minecraft:teleport"}) {
+            assertEquals(NoiseModel.Kind.STEP, NoiseModel.classifyEvent(ev));
+            assertEquals(8.0, NoiseModel.baseRange(ev, NoiseModel.Posture.SNEAKING, AcousticMaterial.WOOL, "minecraft:white_wool", cfg), 1e-6);
+            assertEquals(8.0, NoiseModel.baseRange(ev, NoiseModel.Posture.CRAWLING, AcousticMaterial.WOOL, "minecraft:white_carpet", cfg), 1e-6);
+            assertEquals(8.0, NoiseModel.baseRange(ev, NoiseModel.Posture.SPRINTING, AcousticMaterial.EARTH, "minecraft:gravel", cfg), 1e-6);
+            assertEquals(8.0, NoiseModel.baseRange(ev, NoiseModel.Posture.WALKING, AcousticMaterial.STONE, "minecraft:stone", cfg), 1e-6);
+        }
+        assertTrue(cfg.setOption("step_range", "0"));
+        assertEquals(0.0, NoiseModel.baseRange("minecraft:elytra_glide", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
+        assertEquals(0.0, NoiseModel.baseRange("minecraft:teleport", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
+    }
 }

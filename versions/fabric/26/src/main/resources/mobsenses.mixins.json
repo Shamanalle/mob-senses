@@ -4,7 +4,9 @@
   "package": "com.kasper.mobsenses.mixin",
   "compatibilityLevel": "JAVA_8",
   "mixins": [
-    "ServerLevelMixin"
+    "ServerLevelMixin",
+    "LivingEntityMixin",
+    "MobMixin"
   ],
   "injectors": {
     "defaultRequire": 1

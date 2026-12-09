@@ -60,6 +60,7 @@ public final class NoiseModel {
 
     /** How the player is moving when making a step or landing noise. */
     public enum Posture {
+        CRAWLING(0.15),
         SNEAKING(0.25),
         WALKING(1.00),
         SPRINTING(1.75);
@@ -262,6 +263,26 @@ public final class NoiseModel {
     }
 
     /**
+     * Effective step/movement loudness multiplier for {@code posture} under {@code settings}.
+     * {@link Posture#CRAWLING} scales down from {@link ServerSettings#sneakStepMultiplier()} ({@code 0.60x},
+     * default {@code 0.15}) and is never louder than sneaking.
+     */
+    public static double stepPostureMultiplier(Posture posture, ServerSettings settings) {
+        Posture pos = posture != null ? posture : Posture.WALKING;
+        if (pos == Posture.CRAWLING) {
+            double sneakMult = settings != null ? settings.sneakStepMultiplier() : Posture.SNEAKING.factor();
+            return Math.min(sneakMult, sneakMult * 0.60);
+        }
+        if (pos == Posture.SNEAKING) {
+            return settings != null ? settings.sneakStepMultiplier() : Posture.SNEAKING.factor();
+        }
+        if (pos == Posture.SPRINTING) {
+            return settings != null ? settings.sprintStepMultiplier() : Posture.SPRINTING.factor();
+        }
+        return Posture.WALKING.factor();
+    }
+
+    /**
      * Base audible radius (in blocks, before preset, hearing multiplier and walls) for a game event,
      * using the active {@link MobSenses#settings()}.
      */
@@ -295,6 +316,9 @@ public final class NoiseModel {
                 if (stepCfg <= 0.0) {
                     return 0.0;
                 }
+                if ("elytra_glide".equals(id) || "teleport".equals(id)) {
+                    return stepCfg;
+                }
                 double scale = stepCfg / Kind.STEP.defaultRange();
                 double base;
                 if ("hit_ground".equals(id)) {
@@ -306,14 +330,7 @@ public final class NoiseModel {
                 } else {
                     base = stepCfg;
                 }
-                double posFactor;
-                if (pos == Posture.SNEAKING) {
-                    posFactor = settings != null ? settings.sneakStepMultiplier() : Posture.SNEAKING.factor();
-                } else if (pos == Posture.SPRINTING) {
-                    posFactor = settings != null ? settings.sprintStepMultiplier() : Posture.SPRINTING.factor();
-                } else {
-                    posFactor = Posture.WALKING.factor();
-                }
+                double posFactor = stepPostureMultiplier(pos, settings);
                 double surfaceMult = (settings == null || settings.surfaceSoundScaling())
                         ? surfaceStepFactor(effectiveMat, blockId) : 1.0;
                 return base * posFactor * surfaceMult;
@@ -396,7 +413,7 @@ public final class NoiseModel {
             }
             case EAT: {
                 double base = settings != null ? settings.eatRange() : Kind.EAT.defaultRange();
-                return base * (pos == Posture.SNEAKING ? 0.6 : 1.0);
+                return base * ((pos == Posture.SNEAKING || pos == Posture.CRAWLING) ? 0.6 : 1.0);
             }
             case VOICE:
                 return settings != null ? settings.voiceRange() : Kind.VOICE.defaultRange();
@@ -610,7 +627,7 @@ public final class NoiseModel {
             }
         }
         if (tagSummary != null && !tagSummary.isEmpty()) {
-            String lowTag = tagSummary.toLowerCase(Locale.ROOT)
+            String lowTag = stripDisplayMetadata(tagSummary.toLowerCase(Locale.ROOT))
                     .replace("issilenced:0b", "")
                     .replace("issilenced:0", "")
                     .replace("issilenced:false", "")
@@ -645,6 +662,187 @@ public final class NoiseModel {
             }
         }
         return false;
+    }
+
+    private static final String[] DISPLAY_METADATA_KEYS = {
+            "minecraft:custom_name",
+            "minecraft:lore",
+            "custom_name",
+            "display-name",
+            "display",
+            "lore"
+    };
+
+    /**
+     * Strips custom display-name and lore sections ({@code display:{...}}, {@code custom_name=...},
+     * {@code minecraft:custom_name=...}, {@code lore=...}, {@code minecraft:lore=...}) from a
+     * lowercased SNBT / DataComponent summary so anvil renames or lore lines cannot spoof suppressors.
+     */
+    private static String stripDisplayMetadata(String lowTag) {
+        if (lowTag == null || lowTag.isEmpty()) {
+            return lowTag;
+        }
+        int len = lowTag.length();
+        StringBuilder out = null;
+        int copyFrom = 0;
+        int i = 0;
+        while (i < len) {
+            int valStart = matchDisplayMetadataKey(lowTag, i);
+            if (valStart >= 0) {
+                int valEnd = skipMetadataValue(lowTag, valStart);
+                if (out == null) {
+                    out = new StringBuilder(len);
+                }
+                out.append(lowTag, copyFrom, i);
+                copyFrom = valEnd;
+                i = valEnd;
+                continue;
+            }
+            i++;
+        }
+        if (out == null) {
+            return lowTag;
+        }
+        out.append(lowTag, copyFrom, len);
+        return out.toString();
+    }
+
+    private static int matchDisplayMetadataKey(String low, int pos) {
+        int len = low.length();
+        if (pos > 0) {
+            char prev = low.charAt(pos - 1);
+            if (isAlphaNum(prev) || prev == '_' || prev == '-' || prev == ':' || prev == '=' || prev == '.') {
+                return -1;
+            }
+        }
+        int k = pos;
+        char openQuote = 0;
+        char first = low.charAt(k);
+        if (first == '"' || first == '\'') {
+            openQuote = first;
+            k++;
+            if (k >= len) {
+                return -1;
+            }
+        }
+        int matchedLen = -1;
+        for (int idx = 0; idx < DISPLAY_METADATA_KEYS.length; idx++) {
+            String key = DISPLAY_METADATA_KEYS[idx];
+            if (low.regionMatches(k, key, 0, key.length())) {
+                matchedLen = key.length();
+                break;
+            }
+        }
+        if (matchedLen < 0) {
+            return -1;
+        }
+        int after = k + matchedLen;
+        if (openQuote != 0) {
+            if (after >= len || low.charAt(after) != openQuote) {
+                return -1;
+            }
+            after++;
+        } else if (after < len) {
+            char next = low.charAt(after);
+            if (isAlphaNum(next) || next == '_' || next == '-') {
+                return -1;
+            }
+        }
+        while (after < len && low.charAt(after) == ' ') {
+            after++;
+        }
+        if (after >= len) {
+            return -1;
+        }
+        char sep = low.charAt(after);
+        if (sep == ':') {
+            after++;
+        } else if (sep == '=') {
+            after++;
+            if (after < len && low.charAt(after) == '>') {
+                after++;
+            }
+        } else {
+            return -1;
+        }
+        while (after < len && low.charAt(after) == ' ') {
+            after++;
+        }
+        return after;
+    }
+
+    private static int skipMetadataValue(String low, int start) {
+        int len = low.length();
+        int j = start;
+        int depth = 0;
+        boolean inQuote = false;
+        char quoteChar = 0;
+        int literalDepth = -1;
+        while (j < len) {
+            char c = low.charAt(j);
+            if (inQuote) {
+                if (c == '\\' && j + 1 < len) {
+                    j += 2;
+                    continue;
+                }
+                if (c == quoteChar) {
+                    inQuote = false;
+                }
+                j++;
+                continue;
+            }
+            if (literalDepth < 0 && (c == '"' || c == '\'')) {
+                boolean quoteBoundary = j == start || isQuoteStartBoundary(low.charAt(j - 1));
+                if (quoteBoundary) {
+                    inQuote = true;
+                    quoteChar = c;
+                    j++;
+                    continue;
+                }
+            }
+            if (c == '{' || c == '[' || c == '(') {
+                if (c == '{' && literalDepth < 0 && endsWithLiteralPrefix(low, j)) {
+                    literalDepth = depth + 1;
+                }
+                depth++;
+                j++;
+                continue;
+            }
+            if (c == '}' || c == ']' || c == ')') {
+                if (depth == 0) {
+                    return j;
+                }
+                if (c == '}' && depth == literalDepth) {
+                    literalDepth = -1;
+                }
+                depth--;
+                j++;
+                continue;
+            }
+            if (depth == 0 && (c == ',' || c == ';')) {
+                return j;
+            }
+            j++;
+        }
+        return j;
+    }
+
+    private static boolean isQuoteStartBoundary(char prev) {
+        return prev == ':' || prev == '=' || prev == '>' || prev == '[' || prev == '{' || prev == '('
+                || prev == ',' || prev == ';' || Character.isWhitespace(prev);
+    }
+
+    private static boolean endsWithLiteralPrefix(String low, int braceIdx) {
+        int prefixLen = "literal".length();
+        int prefixStart = braceIdx - prefixLen;
+        if (prefixStart < 0 || !low.regionMatches(prefixStart, "literal", 0, prefixLen)) {
+            return false;
+        }
+        if (prefixStart == 0) {
+            return true;
+        }
+        char before = low.charAt(prefixStart - 1);
+        return !isAlphaNum(before) && before != '_';
     }
 
     private static boolean hasIntegrallySuppressedToken(String s) {

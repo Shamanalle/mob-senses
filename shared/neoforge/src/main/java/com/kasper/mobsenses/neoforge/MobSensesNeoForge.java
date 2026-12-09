@@ -8,6 +8,8 @@ import com.kasper.mobsenses.server.ServerHearing;
 import com.kasper.mobsenses.server.Slf4jLog;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -19,6 +21,8 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.VanillaGameEvent;
+import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
+import net.neoforged.neoforge.event.entity.living.LivingEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -60,6 +64,8 @@ public final class MobSensesNeoForge {
             NeoNetworking.tickServer(e.getServer());
         });
         NeoForge.EVENT_BUS.addListener(MobSensesNeoForge::gameEvent);
+        NeoForge.EVENT_BUS.addListener(MobSensesNeoForge::livingVisibility);
+        NeoForge.EVENT_BUS.addListener(MobSensesNeoForge::changeTarget);
         if (client) {
             NeoForgeClientHooks.register(modBus, container);
         }
@@ -81,6 +87,31 @@ public final class MobSensesNeoForge {
                     ctx == null ? null : ctx.affectedState());
         } catch (Throwable t) {
             ModLog.failure("Reading a game event", t);
+        }
+    }
+
+    private static void livingVisibility(LivingEvent.LivingVisibilityEvent e) {
+        try {
+            LivingEntity entity = e.getEntity();
+            if (entity != null) {
+                double mod = ServerHearing.visibilityModifierFor(entity, e.getLookingEntity());
+                if (mod < 1.0) {
+                    e.modifyVisibility(mod);
+                }
+            }
+        } catch (Throwable t) {
+            ModLog.failure("Computing entity visibility", t);
+        }
+    }
+
+    private static void changeTarget(LivingChangeTargetEvent e) {
+        try {
+            if (e.getEntity() instanceof Mob mob
+                    && ServerHearing.shouldVetoTargetChange(mob, NeoCompat.newTarget(e))) {
+                e.setCanceled(true);
+            }
+        } catch (Throwable t) {
+            ModLog.failure("Checking target change", t);
         }
     }
 }

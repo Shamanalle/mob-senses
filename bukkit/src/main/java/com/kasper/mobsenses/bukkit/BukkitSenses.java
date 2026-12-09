@@ -30,6 +30,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Pose;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
@@ -72,6 +73,7 @@ public final class BukkitSenses {
     private static final Method ITEM_META_GET_AS_COMPONENT_STRING = findMethod(ItemMeta.class, "getAsComponentString");
     private static final Method ITEM_META_GET_AS_STRING = findMethod(ItemMeta.class, "getAsString");
     private static final int SENSE_TICK_INTERVAL = 10;
+    private static final int TARGET_SUPPRESS_TICK_INTERVAL = 4;
     private static final int MAX_RAY_CHECKS_PER_NOISE = 24;
     private static final long HORDE_RALLY_COOLDOWN_MS = 4000L;
     private static final double PLAYER_ALERT_NOTIFY_RADIUS = 28.0;
@@ -200,6 +202,17 @@ public final class BukkitSenses {
         }
     }
 
+    private static final class ActiveLight {
+        static final ActiveLight NONE = new ActiveLight(0, false);
+        final int heldLight;
+        final boolean hasBeam;
+
+        ActiveLight(int heldLight, boolean hasBeam) {
+            this.heldLight = Math.max(0, Math.min(15, heldLight));
+            this.hasBeam = hasBeam;
+        }
+    }
+
     private BukkitSenses() {
     }
 
@@ -246,11 +259,41 @@ public final class BukkitSenses {
         return sched == null || sched.owns(player);
     }
 
+    public static boolean isCrawling(Player player) {
+        if (player == null) {
+            return false;
+        }
+        try {
+            return player.getPose() == Pose.SWIMMING
+                    && !player.isInWater()
+                    && !player.isSwimming()
+                    && !player.isGliding()
+                    && !player.isSleeping()
+                    && !player.isInsideVehicle();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isCrouching(Player player) {
+        if (player == null) {
+            return false;
+        }
+        try {
+            return player.isSneaking() || player.getPose() == Pose.SNEAKING;
+        } catch (Throwable ignored) {
+            return player.isSneaking();
+        }
+    }
+
     public static NoiseModel.Posture posture(Player player) {
         if (player == null) {
             return NoiseModel.Posture.WALKING;
         }
-        if (player.isSneaking()) {
+        if (isCrawling(player)) {
+            return NoiseModel.Posture.CRAWLING;
+        }
+        if (isCrouching(player)) {
             return NoiseModel.Posture.SNEAKING;
         }
         if (player.isSprinting()) {
@@ -260,9 +303,27 @@ public final class BukkitSenses {
     }
 
     public static double envMultiplier(World world, Player player, NoiseModel.Kind kind) {
+        Location at = player != null ? player.getLocation() : null;
+        return envMultiplier(world, at, player, kind);
+    }
+
+    public static double envMultiplier(World world, Location at, Player player, NoiseModel.Kind kind) {
         double mult = 1.0;
         if (world != null) {
-            mult = MobSenses.settings().weatherMultiplier(world.hasStorm(), world.isThundering());
+            boolean raining;
+            boolean thundering;
+            if (at != null) {
+                int x = at.getBlockX();
+                int y = at.getBlockY();
+                int z = at.getBlockZ();
+                thundering = BukkitAcoustics.isThunderMufflingAt(world, x, y, z);
+                raining = thundering || BukkitAcoustics.isRainMufflingAt(world, x, y, z);
+            } else {
+                boolean storming = world.hasStorm();
+                thundering = storming && world.isThundering();
+                raining = storming;
+            }
+            mult = MobSenses.settings().weatherMultiplier(raining, thundering);
         }
         if (kind == NoiseModel.Kind.STEP && hasStealthBoots(player)) {
             mult *= Math.max(0.0, 1.0 - MobSenses.settings().featherFallingMuffling());
@@ -297,7 +358,12 @@ public final class BukkitSenses {
         if (item == null || item.getType().isAir()) {
             return false;
         }
-        for (Enchantment ench : item.getEnchantments().keySet()) {
+        for (Map.Entry<Enchantment, Integer> entry : item.getEnchantments().entrySet()) {
+            Enchantment ench = entry.getKey();
+            Integer level = entry.getValue();
+            if (ench == null || level == null || level.intValue() <= 0) {
+                continue;
+            }
             try {
                 String key = ((Keyed) ench).getKey().getKey().toLowerCase(Locale.ROOT);
                 for (String token : tokens) {
@@ -318,6 +384,7 @@ public final class BukkitSenses {
             long now = System.currentTimeMillis();
             int currentTick = ++tickCounter;
             boolean senseTick = (currentTick % SENSE_TICK_INTERVAL) == 0;
+            boolean suppressTick = (currentTick % TARGET_SUPPRESS_TICK_INTERVAL) == 0;
 
             if ((currentTick % 400) == 0) {
                 long cutoff = now - 60_000L;
@@ -404,13 +471,18 @@ public final class BukkitSenses {
                     scheduling.atLocation(plugin, loc, () -> dispatchSingleNoise(world, noise, now));
                 }
 
-                // 3. Sight & Scent checks per player on the player's owning region/main thread
-                if (senseTick) {
+                // 3. Sight & Scent checks (every 10 ticks) and existing-target suppression (every 4 ticks)
+                if (senseTick || suppressTick) {
+                    final boolean doFullSense = senseTick;
                     for (Player player : world.getPlayers()) {
                         scheduling.onPlayer(plugin, player, () -> {
                             World pw = player.getWorld();
                             if (pw != null) {
-                                tickPlayerSightAndScent(pw, pw.getName(), player, now);
+                                if (doFullSense) {
+                                    tickPlayerSightAndScent(pw, pw.getName(), player, now);
+                                } else {
+                                    tickPlayerTargetSuppression(pw, pw.getName(), player, now);
+                                }
                             }
                         });
                     }
@@ -536,71 +608,23 @@ public final class BukkitSenses {
         TacticalTargets.HazardWorld hazardWorld = BukkitAcoustics.hazardWorld(world);
         boolean safeFilter = MobSenses.settings().safeGoalFilter();
 
-        double sightMult = MobSenses.settings().sight();
-        double configuredSightRange = MobSenses.settings().sightRange();
+        ServerSettings cfg = MobSenses.settings();
+        double sightMult = cfg.sight();
+        double configuredSightRange = cfg.sightRange();
         boolean sightEnabled = sightMult > 0.0 && configuredSightRange > 0.0;
         double baseSight = sightEnabled ? configuredSightRange * sightMult : 0.0;
-        double effectiveSight = sightEnabled ? sightRangeFor(world, player, preset, baseSight) : 0.0;
+        ActiveLight activeLight = sightEnabled ? resolveHeldLight(player, cfg) : ActiveLight.NONE;
+        double effectiveSight = sightEnabled ? sightRangeFor(world, player, preset, baseSight, activeLight.heldLight) : 0.0;
         if (sightEnabled) {
             PLAYER_SIGHT_SNAPSHOTS.put(player.getUniqueId(),
                     new PlayerSightSnapshot(worldName, px, py, player.getEyeLocation().getY(), pz, effectiveSight, now));
         }
 
         // Darkness stealth, FOV blind spot & LKP BEFORE ALERT_HUNTED check: clear X-ray locks; search LKP on darkness break
-        if (sightEnabled && (MobSenses.settings().darknessStealthEnabled() || MobSenses.settings().isFovActive())) {
-            boolean darknessOn = MobSenses.settings().darknessStealthEnabled();
-            boolean fovOn = MobSenses.settings().isFovActive();
-            boolean hiddenInDark = darknessOn && effectiveSight < baseSight * 0.78;
-            double checkRadius = Math.max(40.0, Math.max(configuredSightRange, baseSight) + 12.0);
-            double loseDistSq = Math.max(4.0, effectiveSight) * Math.max(4.0, effectiveSight);
-            double lkpSpeed = MobSenses.settings().urgentInvestigateSpeed();
-            Location pEye = player.getEyeLocation();
-            Collection<Entity> nearbyPursuers = world.getNearbyEntities(ploc, checkRadius, 16.0, checkRadius);
-            for (Entity entity : nearbyPursuers) {
-                if (!(entity instanceof Mob)) {
-                    continue;
-                }
-                Mob mob = (Mob) entity;
-                LivingEntity target = mob.getTarget();
-                if (!mob.isValid() || target == null
-                        || !target.getUniqueId().equals(player.getUniqueId())
-                        || !isListener(mob)) {
-                    continue;
-                }
-                boolean recentlyHurt = wasRecentlyHurtDirectly(mob.getUniqueId(), player.getUniqueId(), now);
-                DirectHurt prev = LEGITIMATE_PURSUIT.get(mob.getUniqueId());
-                boolean hasLegitimatePursuit = prev != null && prev.attackerId.equals(player.getUniqueId())
-                        && (now - prev.atMs) <= 8_000L;
-                boolean darknessLose = hiddenInDark
-                        && mob.getLocation().distanceSquared(ploc) > loseDistSq
-                        && !recentlyHurt;
-                Location mobEye = mob.getEyeLocation();
-                boolean blindSpotSuppress = fovOn
-                        && !recentlyHurt
-                        && !hasLegitimatePursuit
-                        && !SightModel.isWithinFov(
-                                mobEye.getX(), mobEye.getY(), mobEye.getZ(), mobEye.getYaw(),
-                                pEye.getX(), pEye.getY(), pEye.getZ(), MobSenses.settings());
-                if (darknessLose || blindSpotSuppress) {
-                    UNSEEN_TARGET_SUPPRESS.put(mob.getUniqueId(), new TargetSuppress(player.getUniqueId(), now + 900L));
-                    clearMobCombatTarget(mob);
-                    if (darknessLose) {
-                        LEGITIMATE_PURSUIT.remove(mob.getUniqueId());
-                        if (hasLegitimatePursuit) {
-                            Location mloc = mob.getLocation();
-                            TacticalTargets.Point3 lkp = TacticalTargets.resolveSafeGoal(
-                                    hazardWorld, safeFilter, px, py, pz, mloc.getX(), mloc.getY(), mloc.getZ());
-                            if (lkp != null && investigate(
-                                    mob, new Location(world, lkp.x(), lkp.y(), lkp.z()), lkpSpeed, true)) {
-                                LAST_ALERT_MS.put(mob.getUniqueId(), now);
-                                MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
-                            }
-                        }
-                    }
-                } else {
-                    LEGITIMATE_PURSUIT.put(mob.getUniqueId(), new DirectHurt(player.getUniqueId(), now));
-                }
-            }
+        if (sightEnabled && (cfg.darknessStealthEnabled() || cfg.isFovActive())) {
+            suppressHiddenTargets(
+                    world, player, ploc, baseSight, configuredSightRange, effectiveSight,
+                    hazardWorld, safeFilter, now);
         }
 
         // Active aggro HUD indicator: stamp legitimate hunters and mark HUNTED
@@ -721,8 +745,8 @@ public final class BukkitSenses {
                 if (mobEye.distanceSquared(pEye) <= effectiveSight * effectiveSight
                         && SightModel.isWithinFov(
                                 mobEye.getX(), mobEye.getY(), mobEye.getZ(), mobEye.getYaw(),
-                                pEye.getX(), pEye.getY(), pEye.getZ(), MobSenses.settings())
-                        && mob.hasLineOfSight(player)) {
+                                pEye.getX(), pEye.getY(), pEye.getZ(), cfg)
+                        && BukkitAcoustics.hasLightLineOfSight(world, mobEye, pEye)) {
                     Location mloc = mob.getLocation();
                     TacticalTargets.Point3 safeSpot = TacticalTargets.resolveSafeGoal(
                             hazardWorld, safeFilter, px, py, pz, mloc.getX(), mloc.getY(), mloc.getZ());
@@ -735,12 +759,242 @@ public final class BukkitSenses {
                         rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                                 investigateSpeed, true, now, hazardWorld, safeFilter);
                         if (MobSenses.debug()) {
-                            sendDebugTrace(world, player.getEyeLocation(), mob.getEyeLocation());
+                            sendDebugTrace(world, pEye, mobEye);
                         }
                         if (++spotted >= 6) {
                             break;
                         }
                     }
+                }
+            }
+        }
+
+        // Directional flashlight / headlamp beam detection (darkness-contrast gated, glass-safe LOS)
+        if (cfg.heldLightEnabled() && cfg.flashlightBeamEnabled() && activeLight.hasBeam) {
+            tickPlayerFlashlightBeam(
+                    world, player, preset, cfg, sightMult,
+                    investigateSpeed, hazardWorld, safeFilter, now);
+        }
+    }
+
+    private static void tickPlayerTargetSuppression(
+            World world, String worldName, Player player, long now) {
+        if (!player.isOnline() || !player.isValid()) {
+            return;
+        }
+        if (isBypassed(player) || (player.getGameMode() == GameMode.CREATIVE && !MobSenses.debug())) {
+            return;
+        }
+        ServerSettings cfg = MobSenses.settings();
+        Preset preset = cfg.presetOf(worldName);
+        if (preset == Preset.OFF) {
+            return;
+        }
+        double sightMult = cfg.sight();
+        double configuredSightRange = cfg.sightRange();
+        if (!(sightMult > 0.0) || !(configuredSightRange > 0.0)) {
+            return;
+        }
+        if (!cfg.darknessStealthEnabled() && !cfg.isFovActive()) {
+            return;
+        }
+        Location ploc = player.getLocation();
+        double baseSight = configuredSightRange * sightMult;
+        ActiveLight activeLight = resolveHeldLight(player, cfg);
+        double effectiveSight = sightRangeFor(world, player, preset, baseSight, activeLight.heldLight);
+        PLAYER_SIGHT_SNAPSHOTS.put(player.getUniqueId(),
+                new PlayerSightSnapshot(worldName, ploc.getX(), ploc.getY(),
+                        player.getEyeLocation().getY(), ploc.getZ(), effectiveSight, now));
+        suppressHiddenTargets(
+                world, player, ploc, baseSight, configuredSightRange, effectiveSight,
+                BukkitAcoustics.hazardWorld(world), cfg.safeGoalFilter(), now);
+    }
+
+    private static void suppressHiddenTargets(
+            World world, Player player, Location ploc,
+            double baseSight, double configuredSightRange, double effectiveSight,
+            TacticalTargets.HazardWorld hazardWorld, boolean safeFilter, long now) {
+        ServerSettings cfg = MobSenses.settings();
+        boolean darknessOn = cfg.darknessStealthEnabled();
+        boolean fovOn = cfg.isFovActive();
+        boolean hiddenInDark = darknessOn && effectiveSight < baseSight * 0.78;
+        double checkRadius = Math.max(40.0, Math.max(configuredSightRange, baseSight) + 12.0);
+        double loseDistSq = Math.max(4.0, effectiveSight) * Math.max(4.0, effectiveSight);
+        double lkpSpeed = cfg.urgentInvestigateSpeed();
+        double px = ploc.getX();
+        double py = ploc.getY();
+        double pz = ploc.getZ();
+        Location pEye = player.getEyeLocation();
+        Collection<Entity> nearbyPursuers = world.getNearbyEntities(ploc, checkRadius, 16.0, checkRadius);
+        for (Entity entity : nearbyPursuers) {
+            if (!(entity instanceof Mob)) {
+                continue;
+            }
+            Mob mob = (Mob) entity;
+            LivingEntity target = mob.getTarget();
+            if (!mob.isValid() || target == null
+                    || !target.getUniqueId().equals(player.getUniqueId())
+                    || !isListener(mob)) {
+                continue;
+            }
+            boolean recentlyHurt = wasRecentlyHurtDirectly(mob.getUniqueId(), player.getUniqueId(), now);
+            DirectHurt prev = LEGITIMATE_PURSUIT.get(mob.getUniqueId());
+            boolean hasLegitimatePursuit = prev != null && prev.attackerId.equals(player.getUniqueId())
+                    && (now - prev.atMs) <= 8_000L;
+            boolean darknessLose = hiddenInDark
+                    && mob.getLocation().distanceSquared(ploc) > loseDistSq
+                    && !recentlyHurt;
+            Location mobEye = mob.getEyeLocation();
+            boolean blindSpotSuppress = fovOn
+                    && !recentlyHurt
+                    && !hasLegitimatePursuit
+                    && !SightModel.isWithinFov(
+                            mobEye.getX(), mobEye.getY(), mobEye.getZ(), mobEye.getYaw(),
+                            pEye.getX(), pEye.getY(), pEye.getZ(), cfg);
+            if (darknessLose || blindSpotSuppress) {
+                UNSEEN_TARGET_SUPPRESS.put(mob.getUniqueId(), new TargetSuppress(player.getUniqueId(), now + 900L));
+                clearMobCombatTarget(mob);
+                if (darknessLose) {
+                    LEGITIMATE_PURSUIT.remove(mob.getUniqueId());
+                    if (hasLegitimatePursuit) {
+                        Location mloc = mob.getLocation();
+                        TacticalTargets.Point3 lkp = TacticalTargets.resolveSafeGoal(
+                                hazardWorld, safeFilter, px, py, pz, mloc.getX(), mloc.getY(), mloc.getZ());
+                        if (lkp != null && investigate(
+                                mob, new Location(world, lkp.x(), lkp.y(), lkp.z()), lkpSpeed, true)) {
+                            LAST_ALERT_MS.put(mob.getUniqueId(), now);
+                            MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
+                        }
+                    }
+                }
+            } else {
+                LEGITIMATE_PURSUIT.put(mob.getUniqueId(), new DirectHurt(player.getUniqueId(), now));
+            }
+        }
+    }
+
+    private static void tickPlayerFlashlightBeam(
+            World world,
+            Player player,
+            Preset preset,
+            ServerSettings cfg,
+            double sightMult,
+            double investigateSpeed,
+            TacticalTargets.HazardWorld hazardWorld,
+            boolean safeFilter,
+            long now) {
+        double maxRange = Math.min(40.0, cfg.flashlightBeamRange() * preset.sight() * sightMult);
+        double halfAngle = cfg.flashlightBeamAngle();
+        if (!(maxRange >= 2.0) || !(halfAngle > 0.0)) {
+            return;
+        }
+        Location pEye = player.getEyeLocation();
+        Vector look = pEye.getDirection();
+        if (look == null) {
+            return;
+        }
+        double dirLen = Math.sqrt(look.lengthSquared());
+        if (!(dirLen > 1.0e-6)) {
+            return;
+        }
+        double dx = look.getX() / dirLen;
+        double dy = look.getY() / dirLen;
+        double dz = look.getZ() / dirLen;
+
+        Location ploc = player.getLocation();
+        double px = ploc.getX();
+        double py = ploc.getY();
+        double pz = ploc.getZ();
+        double ox = pEye.getX();
+        double oy = pEye.getY();
+        double oz = pEye.getZ();
+
+        double halfRange = maxRange * 0.5;
+        Location mid = new Location(world, ox + dx * halfRange, oy + dy * halfRange, oz + dz * halfRange);
+        double boxXZ = halfRange + 2.0;
+        double boxY = Math.max(10.0, Math.abs(dy) * halfRange + 4.0);
+        int skyDarken = skyDarkening(world);
+        boolean suspicionOn = cfg.suspicionEnabled();
+        Collection<Entity> beamCandidates = world.getNearbyEntities(mid, boxXZ, boxY, boxXZ);
+        int reactedCount = 0;
+        for (Entity entity : beamCandidates) {
+            if (!(entity instanceof Mob)) {
+                continue;
+            }
+            Mob mob = (Mob) entity;
+            if (!isListener(mob) || mob.getTarget() != null) {
+                continue;
+            }
+            Location mobEye = mob.getEyeLocation();
+            double mx = mobEye.getX();
+            double my = mobEye.getY();
+            double mz = mobEye.getZ();
+            if (!SightModel.isInLightBeam(ox, oy, oz, dx, dy, dz, mx, my, mz, maxRange, halfAngle)) {
+                continue;
+            }
+            int mobAmbient = sampleAmbientLight(world, mob.getLocation(), mobEye, skyDarken);
+            double contrast = SightModel.beamContrastFactor(mobAmbient);
+            if (!(contrast > 0.0)) {
+                continue;
+            }
+            double vx = mx - ox;
+            double vy = my - oy;
+            double vz = mz - oz;
+            double distSq = vx * vx + vy * vy + vz * vz;
+            double effectiveBeamRange = maxRange * contrast;
+            if (distSq > effectiveBeamRange * effectiveBeamRange) {
+                continue;
+            }
+            if (!BukkitAcoustics.hasLightLineOfSight(world, pEye, mobEye)) {
+                continue;
+            }
+
+            boolean facingPlayer = SightModel.isWithinFov(
+                    mx, my, mz, mobEye.getYaw(),
+                    ox, oy, oz, cfg);
+            boolean closeGlare = distSq <= 64.0;
+            boolean reacted = false;
+            if (facingPlayer || closeGlare) {
+                Location mloc = mob.getLocation();
+                TacticalTargets.Point3 safeSpot = TacticalTargets.resolveSafeGoal(
+                        hazardWorld, safeFilter, px, py, pz, mloc.getX(), mloc.getY(), mloc.getZ());
+                if (safeSpot != null && investigate(
+                        mob, new Location(world, safeSpot.x(), safeSpot.y(), safeSpot.z()),
+                        investigateSpeed, false)) {
+                    LAST_ALERT_MS.put(mob.getUniqueId(), now);
+                    MobSenses.alerted().record(now);
+                    MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
+                    rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                            investigateSpeed, true, now, hazardWorld, safeFilter);
+                    reacted = true;
+                }
+            } else if (suspicionOn && makeSuspicious(mob, ploc)) {
+                LAST_ALERT_MS.put(mob.getUniqueId(), now);
+                MobSenses.alerted().record(now);
+                MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SUSPICIOUS, now);
+                reacted = true;
+            } else {
+                Location mloc = mob.getLocation();
+                TacticalTargets.Point3 safeSpot = TacticalTargets.resolveSafeGoal(
+                        hazardWorld, safeFilter, px, py, pz, mloc.getX(), mloc.getY(), mloc.getZ());
+                if (safeSpot != null && investigate(
+                        mob, new Location(world, safeSpot.x(), safeSpot.y(), safeSpot.z()),
+                        investigateSpeed, false)) {
+                    LAST_ALERT_MS.put(mob.getUniqueId(), now);
+                    MobSenses.alerted().record(now);
+                    MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
+                    rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                            investigateSpeed, true, now, hazardWorld, safeFilter);
+                    reacted = true;
+                }
+            }
+
+            if (reacted) {
+                if (MobSenses.debug()) {
+                    sendDebugTrace(world, pEye, mobEye);
+                }
+                if (++reactedCount >= 6) {
+                    break;
                 }
             }
         }
@@ -792,7 +1046,7 @@ public final class BukkitSenses {
         double speed = Math.max(velSpeed, posSpeed);
         if (speed > 0.05) {
             double throttle = Math.max(0.35, Math.min(1.15, speed / 0.45));
-            double envMult = envMultiplier(world, player, NoiseModel.Kind.VEHICLE);
+            double envMult = envMultiplier(world, loc, player, NoiseModel.Kind.VEHICLE);
             double engineMult = NoiseModel.vehicleEngineMultiplier(NoiseModel.VehicleTier.LIGHT, throttle);
             if (engineMult > 0.0) {
                 MobSenses.gameEvent(
@@ -809,28 +1063,98 @@ public final class BukkitSenses {
         }
     }
 
-    private static double sightRangeFor(World world, Player player, Preset preset, double baseSight) {
-        Location ploc = player.getLocation();
-        Block block = ploc.getBlock();
-        int blockLight = block.getLightFromBlocks();
-        int skyLight = Math.max(0, block.getLightFromSky() - skyDarkening(world));
+    private static ActiveLight resolveHeldLight(Player player, ServerSettings cfg) {
+        if (player == null || (cfg != null && !cfg.heldLightEnabled())) {
+            return ActiveLight.NONE;
+        }
         EntityEquipment eq = player.getEquipment();
-        int heldLight = 0;
-        if (eq != null && MobSenses.settings().heldLightEnabled()) {
-            ItemStack main = eq.getItemInMainHand();
-            ItemStack off = eq.getItemInOffHand();
-            heldLight = Math.max(
-                    SightModel.heldItemLight(itemId(main), itemTagSummary(main)),
-                    SightModel.heldItemLight(itemId(off), itemTagSummary(off)));
-            ItemStack helmet = eq.getHelmet();
-            String helmetId = itemId(helmet);
-            if (SightModel.isHeadlampItem(helmetId)) {
-                heldLight = Math.max(heldLight, SightModel.heldItemLight(helmetId, itemTagSummary(helmet)));
+        if (eq == null) {
+            return ActiveLight.NONE;
+        }
+        int bestLight = 0;
+        boolean hasBeam = false;
+
+        ItemStack main = eq.getItemInMainHand();
+        String mainId = itemId(main);
+        if (!mainId.isEmpty()) {
+            int light = SightModel.heldItemLight(mainId, itemTagSummary(main));
+            if (light > bestLight) {
+                bestLight = light;
+            }
+            if (light > 0 && (SightModel.isFlashlightItem(mainId) || SightModel.isHeadlampItem(mainId))) {
+                hasBeam = true;
             }
         }
+
+        ItemStack off = eq.getItemInOffHand();
+        String offId = itemId(off);
+        if (!offId.isEmpty()) {
+            int light = SightModel.heldItemLight(offId, itemTagSummary(off));
+            if (light > bestLight) {
+                bestLight = light;
+            }
+            if (light > 0 && (SightModel.isFlashlightItem(offId) || SightModel.isHeadlampItem(offId))) {
+                hasBeam = true;
+            }
+        }
+
+        ItemStack helmet = eq.getHelmet();
+        String helmetId = itemId(helmet);
+        if (SightModel.isHeadlampItem(helmetId)) {
+            int light = SightModel.heldItemLight(helmetId, itemTagSummary(helmet));
+            if (light > bestLight) {
+                bestLight = light;
+            }
+            if (light > 0) {
+                hasBeam = true;
+            }
+        }
+
+        return (bestLight > 0 || hasBeam) ? new ActiveLight(bestLight, hasBeam) : ActiveLight.NONE;
+    }
+
+    private static Block sampleFeetLightBlock(World world, Location feetLoc) {
+        int fx = (int) Math.floor(feetLoc.getX());
+        int fy = (int) Math.floor(feetLoc.getY() + 0.25);
+        int fz = (int) Math.floor(feetLoc.getZ());
+        Block feetBlock = world.getBlockAt(fx, fy, fz);
+        Material feetType = feetBlock.getType();
+        if (feetType != null && (feetType.isOccluding() || feetType.isSolid())) {
+            Block above = world.getBlockAt(fx, fy + 1, fz);
+            Material aboveType = above.getType();
+            if (aboveType == null || !aboveType.isOccluding()) {
+                feetBlock = above;
+            }
+        }
+        return feetBlock;
+    }
+
+    private static int sampleAmbientLight(World world, Location feetLoc, Location eyeLoc, int skyDarken) {
+        Block feetBlock = sampleFeetLightBlock(world, feetLoc);
+        Block eyeBlock = eyeLoc != null ? eyeLoc.getBlock() : feetBlock;
+        int blockLight = Math.max(feetBlock.getLightFromBlocks(), eyeBlock.getLightFromBlocks());
+        int rawSky = Math.max(feetBlock.getLightFromSky(), eyeBlock.getLightFromSky());
+        int skyLight = Math.max(0, rawSky - skyDarken);
+        return Math.max(blockLight, skyLight);
+    }
+
+    private static double sightRangeFor(World world, Player player, Preset preset, double baseSight) {
+        return sightRangeFor(world, player, preset, baseSight, resolveHeldLight(player, MobSenses.settings()).heldLight);
+    }
+
+    private static double sightRangeFor(World world, Player player, Preset preset, double baseSight, int heldLight) {
+        Location ploc = player.getLocation();
+        Location eyeLoc = player.getEyeLocation();
+        Block feetBlock = sampleFeetLightBlock(world, ploc);
+        Block eyeBlock = eyeLoc != null ? eyeLoc.getBlock() : feetBlock;
+        int blockLight = Math.max(feetBlock.getLightFromBlocks(), eyeBlock.getLightFromBlocks());
+        int rawSky = Math.max(feetBlock.getLightFromSky(), eyeBlock.getLightFromSky());
+        int skyLight = Math.max(0, rawSky - skyDarkening(world));
+        boolean crawling = isCrawling(player);
+        boolean crouching = isCrouching(player);
         double effectiveSight = SightModel.effectiveSightRange(
                 baseSight, blockLight, skyLight, heldLight,
-                player.isSneaking(), player.isSprinting(), preset);
+                crouching, crawling, player.isSprinting(), preset);
         if (player.isInvisible() && heldLight == 0) {
             effectiveSight *= 0.15;
         }
@@ -843,29 +1167,27 @@ public final class BukkitSenses {
     }
 
     /**
-     * Computes vanilla sky-light darkening ({@code 0..11}) from time of day and weather, because
-     * Bukkit's {@link Block#getLightFromSky()} returns baked sky exposure (`15` outdoors at midnight).
+     * Computes vanilla sky-light darkening ({@code 0..11}) matching {@code Level.updateSkyBrightness()}
+     * from time of day and weather, because Bukkit's {@link Block#getLightFromSky()} returns baked sky
+     * exposure ({@code 15} outdoors at midnight). At high noon, rain yields {@code 3} ({@code skyLight 12})
+     * and thunderstorms yield {@code 5} ({@code skyLight 10}).
      */
     static int skyDarkening(World world) {
         if (world == null || world.getEnvironment() != World.Environment.NORMAL) {
             return 0;
         }
         long t = ((world.getTime() % 24000L) + 24000L) % 24000L;
-        int darken;
-        if (t >= 13800L && t <= 22200L) {
-            darken = 11;
-        } else if (t > 12000L && t < 13800L) {
-            darken = (int) Math.round(((t - 12000L) / 1800.0) * 11.0);
-        } else if (t > 22200L) {
-            darken = (int) Math.round(((24000L - t) / 1800.0) * 11.0);
-        } else {
-            darken = 0;
-        }
-        if (world.isThundering()) {
-            darken = Math.max(darken, 10);
-        } else if (world.hasStorm()) {
-            darken = Math.min(11, darken + 3);
-        }
+        double d = ((double) t / 24000.0) - 0.25;
+        d -= Math.floor(d);
+        double e = 0.5 - Math.cos(d * Math.PI) / 2.0;
+        double timeOfDay = (d * 2.0 + e) / 3.0;
+        double cos = Math.cos(timeOfDay * (Math.PI * 2.0));
+        double clamped = Math.max(-0.25, Math.min(0.25, cos));
+        double sun = 0.5 + 2.0 * clamped;
+        boolean storming = world.hasStorm();
+        double rain = storming ? (1.0 - 5.0 / 16.0) : 1.0;
+        double thunder = (storming && world.isThundering()) ? (1.0 - 5.0 / 16.0) : 1.0;
+        int darken = (int) ((1.0 - sun * rain * thunder) * 11.0);
         return Math.max(0, Math.min(11, darken));
     }
 
@@ -897,7 +1219,7 @@ public final class BukkitSenses {
 
     public static boolean investigate(Mob mob, Location target, double speed,
                                       boolean bypassCooldown, boolean forceRetarget) {
-        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null) {
+        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null || mob.isInsideVehicle()) {
             return false;
         }
         if (HAS_PAPER_PATHFINDER) {
@@ -922,7 +1244,7 @@ public final class BukkitSenses {
      * investigating or primed so the caller escalates to Stage-2 movement.
      */
     public static boolean makeSuspicious(Mob mob, Location target) {
-        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null) {
+        if (mob == null || target == null || !mob.isValid() || mob.getTarget() != null || mob.isInsideVehicle()) {
             return false;
         }
         if (HAS_PAPER_PATHFINDER) {
@@ -1103,7 +1425,7 @@ public final class BukkitSenses {
                 }
             }
             AcousticMaterial mat = BukkitAcoustics.material(hitBlock);
-            double env = envMultiplier(world, null, NoiseModel.Kind.PROJECTILE);
+            double env = envMultiplier(world, loc, null, NoiseModel.Kind.PROJECTILE);
             MobSenses.gameEvent(
                     "mobsenses:decoy_land",
                     world.getName(),
@@ -1206,6 +1528,7 @@ public final class BukkitSenses {
         long now = System.currentTimeMillis();
         if (reason == EntityTargetEvent.TargetReason.TARGET_ATTACKED_ENTITY
                 || reason == EntityTargetEvent.TargetReason.TARGET_ATTACKED_NEARBY_ENTITY
+                || reason == EntityTargetEvent.TargetReason.REINFORCEMENT_TARGET
                 || reason == EntityTargetEvent.TargetReason.CLOSEST_PLAYER
                 || reason == EntityTargetEvent.TargetReason.RANDOM_TARGET
                 || reason == EntityTargetEvent.TargetReason.CUSTOM) {
@@ -1219,7 +1542,10 @@ public final class BukkitSenses {
             }
         }
         if ((reason == EntityTargetEvent.TargetReason.CLOSEST_PLAYER
-                || reason == EntityTargetEvent.TargetReason.RANDOM_TARGET)
+                || reason == EntityTargetEvent.TargetReason.RANDOM_TARGET
+                || reason == EntityTargetEvent.TargetReason.REINFORCEMENT_TARGET
+                || reason == EntityTargetEvent.TargetReason.TARGET_ATTACKED_NEARBY_ENTITY
+                || reason == EntityTargetEvent.TargetReason.CUSTOM)
                 && target instanceof Player
                 && (MobSenses.settings().darknessStealthEnabled() || MobSenses.settings().isFovActive())
                 && isListener(mob)) {
@@ -1462,7 +1788,7 @@ public final class BukkitSenses {
                 try {
                     Object raw = ITEM_META_GET_AS_COMPONENT_STRING.invoke(meta);
                     if (raw instanceof String && !((String) raw).isEmpty()) {
-                        appendBounded(sb, (String) raw, 2048);
+                        appendBounded(sb, stripDisplayMetadata((String) raw), 2048);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1470,7 +1796,7 @@ public final class BukkitSenses {
                 try {
                     Object raw = ITEM_META_GET_AS_STRING.invoke(meta);
                     if (raw instanceof String && !((String) raw).isEmpty()) {
-                        appendBounded(sb, (String) raw, 2048);
+                        appendBounded(sb, stripDisplayMetadata((String) raw), 2048);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1603,6 +1929,179 @@ public final class BukkitSenses {
         } else {
             sb.append(s, 0, maxChars);
         }
+    }
+
+    /**
+     * Strips player-editable display name and lore entries ({@code display}, {@code custom_name},
+     * {@code item_name}, {@code lore}, {@code display-name}) from serialized item tag/component
+     * strings so anvil renames cannot spoof flashlight or gear metadata.
+     */
+    static String stripDisplayMetadata(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int len = raw.length();
+        StringBuilder out = new StringBuilder(len);
+        boolean inQuote = false;
+        char quoteChar = 0;
+        int i = 0;
+        while (i < len) {
+            char c = raw.charAt(i);
+            if (inQuote) {
+                out.append(c);
+                if (c == '\\' && i + 1 < len) {
+                    out.append(raw.charAt(++i));
+                } else if (c == quoteChar) {
+                    inQuote = false;
+                }
+                i++;
+                continue;
+            }
+            if (isMetadataKeyBoundary(raw, i)) {
+                int afterEntry = matchDisplayMetadataEntry(raw, i);
+                if (afterEntry > i) {
+                    i = afterEntry;
+                    while (i < len && raw.charAt(i) == ' ') {
+                        i++;
+                    }
+                    if (i < len && raw.charAt(i) == ',') {
+                        i++;
+                    }
+                    continue;
+                }
+            }
+            if (c == '"' || c == '\'') {
+                inQuote = true;
+                quoteChar = c;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static boolean isMetadataKeyBoundary(String s, int idx) {
+        if (idx == 0) {
+            return true;
+        }
+        char prev = s.charAt(idx - 1);
+        return prev == '{' || prev == '[' || prev == ',' || prev == ';' || Character.isWhitespace(prev);
+    }
+
+    private static int matchDisplayMetadataEntry(String s, int start) {
+        int len = s.length();
+        int i = start;
+        boolean quoted = false;
+        char q = 0;
+        if (i < len && (s.charAt(i) == '"' || s.charAt(i) == '\'')) {
+            quoted = true;
+            q = s.charAt(i++);
+        }
+        int keyStart = i;
+        while (i < len) {
+            char c = s.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '_' || c == '-' || c == '.' || c == ':') {
+                i++;
+            } else {
+                break;
+            }
+        }
+        int keyEnd = i;
+        if (quoted) {
+            if (i >= len || s.charAt(i) != q) {
+                return -1;
+            }
+            i++;
+        }
+        if (keyEnd <= keyStart) {
+            return -1;
+        }
+        String key = s.substring(keyStart, keyEnd).toLowerCase(Locale.ROOT);
+        int colon = key.lastIndexOf(':');
+        if (colon >= 0) {
+            key = key.substring(colon + 1);
+        }
+        if (!("display".equals(key) || "custom_name".equals(key) || "item_name".equals(key)
+                || "lore".equals(key) || "display-name".equals(key))) {
+            return -1;
+        }
+        while (i < len && s.charAt(i) == ' ') {
+            i++;
+        }
+        if (i >= len) {
+            return -1;
+        }
+        char sep = s.charAt(i);
+        if (sep == ':') {
+            i++;
+        } else if (sep == '=') {
+            i++;
+            if (i < len && s.charAt(i) == '>') {
+                i++;
+            }
+        } else {
+            return -1;
+        }
+        while (i < len && s.charAt(i) == ' ') {
+            i++;
+        }
+        return skipMetadataValue(s, i);
+    }
+
+    private static int skipMetadataValue(String s, int start) {
+        int len = s.length();
+        int i = start;
+        if (i >= len) {
+            return len;
+        }
+        char first = s.charAt(i);
+        if (first == '"' || first == '\'') {
+            i++;
+            while (i < len) {
+                char c = s.charAt(i++);
+                if (c == '\\' && i < len) {
+                    i++;
+                } else if (c == first) {
+                    return i;
+                }
+            }
+            return len;
+        }
+        if (first == '{' || first == '[') {
+            int depth = 0;
+            boolean inQ = false;
+            char q = 0;
+            while (i < len) {
+                char c = s.charAt(i++);
+                if (inQ) {
+                    if (c == '\\' && i < len) {
+                        i++;
+                    } else if (c == q) {
+                        inQ = false;
+                    }
+                } else if (c == '"' || c == '\'') {
+                    inQ = true;
+                    q = c;
+                } else if (c == '{' || c == '[') {
+                    depth++;
+                } else if (c == '}' || c == ']') {
+                    depth--;
+                    if (depth <= 0) {
+                        return i;
+                    }
+                }
+            }
+            return len;
+        }
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c == ',' || c == '}' || c == ']' || c == ';') {
+                return i;
+            }
+            i++;
+        }
+        return len;
     }
 
     @SuppressWarnings("deprecation")

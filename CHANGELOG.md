@@ -5,6 +5,28 @@ each version is in English, then in Russian.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-09
+
+### English
+
+#### Added
+- **SEM (*Simple Enemy Mod*) & SBW Combined Arms stealth compatibility.** Hostile soldiers and vehicle crews now respect darkness, crouching, crawling, and mob field of view without freezing in place, breaking patrols, or staring at hidden players while undetected. Allied PMC units, PMC commanders, neutral medics, and friendly factions are no longer treated as hostile threats. Also improves stealth behavior for vanilla mobs (including Piglins, Hoglins, Zoglins, and Breezes) so mobs stop staring at hidden players.
+- **Crawling & prone stealth.** Crawling in TaCZ, vanilla 1-block tunnels, and popular prone/crawl mods (*Crawl*, *GoProne*, *ParCool*, *Personality*) is now much quieter than walking and lowers your visual profile, matching both mob detection and the Stealth HUD.
+
+#### Fixed
+- **Flashlight & light stealth fixes.** Crouching or crawling with an active flashlight, headlamp, or torch no longer dims its Light level on the Stealth HUD or hides it from mobs. Also fixes daytime and nighttime HUD light accuracy on Minecraft `1.16.5 – 1.20.6`, light detection when standing on Soul Sand, Mud, slabs, and dirt paths, dense foliage blocking light rays, and false light readings from decorative items like torchflowers and amethyst shards.
+- **Stealth polish & Paper/Bukkit parity.** Fixes several stealth edge cases — rain muffling sound deep underground, swapping identical guns on the hotbar triggering false gunshots, anvil-renamed items spoofing stealth gear or suppressors, and mounted mobs staying stuck in search state — and brings flashlight beam detection and glass-aware light line-of-sight to Paper, Purpur, Spigot, and Folia.
+
+### Русский
+
+#### Добавлено
+- **Совместимость скрытности с SEM (*Simple Enemy Mod*) и SBW Combined Arms.** Враждебные солдаты и экипажи техники теперь учитывают темноту, присед, ползание и угол зрения мобов — они больше не замирают на месте, не сбиваются с патрулей и не смотрят на скрытого игрока, пока не заметили его. Союзные бойцы ЧВК, командиры ЧВК, нейтральные медики и дружественные фракции больше не воспринимаются как враждебные угрозы. Также улучшено поведение скрытности у ванильных мобов (включая пиглинов, хоглинов, зоглинов и вихрей), чтобы они перестали смотреть на незамеченного игрока.
+- **Скрытность при ползании и положении лёжа.** Ползание в TaCZ, ванильных тоннелях высотой в 1 блок и популярных модах на ползание (*Crawl*, *GoProne*, *ParCool*, *Personality*) теперь заметно тише обычной ходьбы и снижает визуальную заметность — одинаково для обнаружения мобами и для Stealth HUD.
+
+#### Исправлено
+- **Исправления фонариков и освещённости.** Присед или ползание с включённым фонариком, налобником или факелом больше не занижают показатель света на Stealth HUD и не скрывают его от мобов. Также исправлены точность дневного и ночного освещения на HUD в Minecraft `1.16.5 – 1.20.6`, определение света на песке душ, грязи, плитах и тропинках, перекрытие лучей света густой листвой и ложные показания света от декоративных предметов вроде факельника и осколков аметиста.
+- **Полировка скрытности и паритет на Paper/Bukkit.** Исправлен ряд пограничных случаев — приглушение звука дождём глубоко под землёй, ложные выстрелы при переключении между одинаковым оружием на хотбаре, подделка скрытного снаряжения или глушителей через переименование на наковальне и зависание верховых мобов в состоянии поиска. На Paper, Purpur, Spigot и Folia также добавлены обнаружение луча фонарика и прохождение света сквозь обычное стекло.
+
 ## [1.8.0] - 2026-12-07
 
 ### English

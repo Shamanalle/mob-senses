@@ -6,7 +6,10 @@ import com.kasper.mobsenses.TacticalTargets;
 import com.kasper.mobsenses.VoxelRay;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.SoundType;
@@ -16,15 +19,115 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.lang.reflect.Method;
 import java.util.Locale;
 
 /**
- * Maps Minecraft {@link BlockState}s to {@link AcousticMaterial}s and traces 5-ray acoustic
- * occlusion bundles between a noise source and a listening mob's ears.
+ * Maps Minecraft {@link BlockState}s to {@link AcousticMaterial}s, traces 5-ray acoustic
+ * occlusion bundles and optical light rays, and provides cross-version light/weather sampling.
  */
 public final class BlockAcoustics {
 
+    private static final Method LEVEL_GET_TIME_OF_DAY = findGetTimeOfDayMethod();
+
     private BlockAcoustics() {
+    }
+
+    private static Method findGetTimeOfDayMethod() {
+        String[] names = {"getTimeOfDay", "method_30274", "m_46942_", "func_242415_f"};
+        for (String name : names) {
+            try {
+                Method m = Level.class.getMethod(name, float.class);
+                if (m.getReturnType() == float.class) {
+                    return m;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Computes the effective sky darkening ({@code 0..11}) for {@code level}, working around the
+     * vanilla MC {@code 1.16.5-1.20.6} {@code ClientLevel} bug where {@code getSkyDarken()} stays
+     * stuck at {@code 0}. Uses vanilla {@code Level.updateSkyBrightness()}'s exact formula on
+     * {@code 1.16.5-1.21.10} clients and delegates to {@code level.getSkyDarken()} on servers and
+     * MC {@code 1.21.11+/26.x}.
+     */
+    public static int effectiveSkyDarken(Level level) {
+        if (level == null || !level.dimensionType().hasSkyLight()) {
+            return 0;
+        }
+        if (!level.isClientSide() || LEVEL_GET_TIME_OF_DAY == null) {
+            return Math.max(0, level.getSkyDarken());
+        }
+        try {
+            Object raw = LEVEL_GET_TIME_OF_DAY.invoke(level, Float.valueOf(1.0F));
+            if (raw instanceof Number) {
+                float timeOfDay = ((Number) raw).floatValue();
+                double rain = 1.0 - (double) (level.getRainLevel(1.0F) * 5.0F) / 16.0;
+                double thunder = 1.0 - (double) (level.getThunderLevel(1.0F) * 5.0F) / 16.0;
+                double cos = Math.cos(timeOfDay * (Math.PI * 2.0));
+                double clamped = Math.max(-0.25, Math.min(0.25, cos));
+                double dayFactor = 0.5 + 2.0 * clamped;
+                int darken = (int) ((1.0 - dayFactor * rain * thunder) * 11.0);
+                return Math.max(0, Math.min(11, darken));
+            }
+        } catch (Throwable ignored) {
+        }
+        return Math.max(0, level.getSkyDarken());
+    }
+
+    /**
+     * Samples {@code {blockLight, skyLight}} (each {@code 0..15}, with {@code skyLight} already
+     * adjusted by {@link #effectiveSkyDarken(Level)}) at both {@code entity}'s feet
+     * ({@code (x, y + 0.25, z)}, stepping up one block when standing inside an occluding non-full
+     * floor such as Soul Sand, Mud, Dirt Path, Farmland, Slabs, or Stairs) and eye position
+     * ({@code (x, eyeY, z)}), returning the maximum of each.
+     */
+    public static int[] sampleAmbientLight(Level level, Entity entity) {
+        if (level == null || entity == null) {
+            return new int[]{0, 0};
+        }
+        double x = entity.getX();
+        double y = entity.getY();
+        double z = entity.getZ();
+        BlockPos feetPos = new BlockPos(Mth.floor(x), Mth.floor(y + 0.25), Mth.floor(z));
+        BlockState feetState = level.getBlockState(feetPos);
+        if (isLightOccludingFloor(feetState)) {
+            feetPos = feetPos.above();
+        }
+        BlockPos eyePos = new BlockPos(Mth.floor(x), Mth.floor(entity.getEyeY()), Mth.floor(z));
+        int blockLight = Math.max(
+                level.getBrightness(LightLayer.BLOCK, feetPos),
+                level.getBrightness(LightLayer.BLOCK, eyePos));
+        int skyLight = 0;
+        if (level.dimensionType().hasSkyLight()) {
+            int rawSky = Math.max(
+                    level.getBrightness(LightLayer.SKY, feetPos),
+                    level.getBrightness(LightLayer.SKY, eyePos));
+            skyLight = Math.max(0, rawSky - effectiveSkyDarken(level));
+        }
+        return new int[]{blockLight, skyLight};
+    }
+
+    private static boolean isLightOccludingFloor(BlockState state) {
+        return state != null && !state.isAir()
+                && (state.canOcclude() || state.useShapeForLightOcclusion());
+    }
+
+    /**
+     * Whether {@code pos} is exposed to active outdoor precipitation (excluding caves, sealed
+     * interiors, dry biomes, and dimensions without skylight).
+     */
+    public static boolean isWeatherExposed(Level level, BlockPos pos) {
+        if (level == null || pos == null || !level.dimensionType().hasSkyLight()) {
+            return false;
+        }
+        if (!level.isRaining() && !level.isThundering()) {
+            return false;
+        }
+        return level.isRainingAt(pos) || level.isRainingAt(pos.above());
     }
 
     public static String blockId(BlockState state) {
@@ -250,9 +353,9 @@ public final class BlockAcoustics {
     /**
      * Optical line-of-sight check between {@code start} and {@code end} for flashlight beams and
      * visual glare. Unlike {@link #traceSingleRay}, lets light pass through air, fluids,
-     * non-tinted glass, open doors/trapdoors/gates, iron bars, fences, chains, and empty collision
-     * shapes, while blocking on {@code tinted_glass}, closed doors/trapdoors, and solid occluding
-     * blocks.
+     * non-tinted glass, open doors/trapdoors/gates, iron bars, fences, chains, single leaf edges,
+     * and empty collision shapes, while blocking on {@code tinted_glass}, closed doors/trapdoors,
+     * solid occluding blocks, and dense foliage ({@code >= 2} leaf/hedge blocks).
      */
     public static boolean hasLightLineOfSight(Level level, Vec3 start, Vec3 end) {
         if (level == null || start == null || end == null) {
@@ -268,6 +371,7 @@ public final class BlockAcoustics {
             return true;
         }
         boolean[] blocked = {false};
+        int[] leafHits = {0};
         VoxelRay.walk(start.x, start.y, start.z, end.x, end.y, end.z, 96, (x, y, z) -> {
             boolean endpoint = (x == sx && y == sy && z == sz) || (x == ex && y == ey && z == ez);
             BlockPos pos = new BlockPos(x, y, z);
@@ -284,10 +388,18 @@ public final class BlockAcoustics {
             if (!state.getFluidState().isEmpty() && shape.isEmpty()) {
                 return false;
             }
-            if (shape.isEmpty() || isOpenableOpen(state)) {
+            String lower = blockId(state).toLowerCase(Locale.ROOT);
+            boolean denseFoliage = isDenseFoliageBlock(lower);
+            if (shape.isEmpty()) {
+                if (denseFoliage && ++leafHits[0] >= 2) {
+                    blocked[0] = true;
+                    return true;
+                }
                 return false;
             }
-            String lower = blockId(state).toLowerCase(Locale.ROOT);
+            if (isOpenableOpen(state)) {
+                return false;
+            }
             if (lower.contains("glass") && !lower.contains("tinted_glass")) {
                 return false;
             }
@@ -298,6 +410,13 @@ public final class BlockAcoustics {
                 return false;
             }
             if (shape.clip(start, end, pos) == null) {
+                return false;
+            }
+            if (denseFoliage) {
+                if (++leafHits[0] >= 2) {
+                    blocked[0] = true;
+                    return true;
+                }
                 return false;
             }
             if (lower.contains("tinted_glass")
@@ -314,13 +433,41 @@ public final class BlockAcoustics {
         return !blocked[0];
     }
 
+    private static boolean isDenseFoliageBlock(String lowerId) {
+        return lowerId.contains("leaves")
+                || lowerId.endsWith("_leaf")
+                || lowerId.contains("mangrove_roots")
+                || lowerId.contains("azalea")
+                || lowerId.contains("sweet_berry_bush")
+                || lowerId.contains("hedge");
+    }
+
     public static BlockPos blockUnderEvent(Level level, BlockPos pos) {
         BlockState at = level.getBlockState(pos);
-        if (!at.isAir()) {
+        if (!at.isAir() && !isPassableNonFloor(level, pos, at)) {
             return pos;
         }
         BlockPos below = pos.relative(Direction.DOWN);
         return level.getBlockState(below).isAir() ? pos : below;
+    }
+
+    /**
+     * Whether {@code state} at {@code pos} is a passable non-floor block (tall grass, flowers,
+     * torches, buttons, tripwire, vines, cobwebs, etc.) that step acoustics should fall through to
+     * the solid floor beneath, while preserving carpet, snow layers, and fluids.
+     */
+    public static boolean isPassableNonFloor(Level level, BlockPos pos, BlockState state) {
+        if (state == null || state.isAir()) {
+            return true;
+        }
+        if (!state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (!state.getCollisionShape(level, pos).isEmpty()) {
+            return false;
+        }
+        String id = blockId(state).toLowerCase(Locale.ROOT);
+        return !id.contains("carpet") && !id.contains("snow");
     }
 
     /** Whether {@code pos} contains water (excluding lava). */
