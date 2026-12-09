@@ -18,11 +18,12 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.VanillaGameEvent;
-import net.minecraftforge.event.entity.living.LivingChangeTargetEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -31,11 +32,17 @@ import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
+import java.lang.reflect.Method;
+import java.util.function.Consumer;
+
 /**
  * Forge entrypoint for Minecraft 1.19 - 1.19.2.
  */
 @Mod(MobSenses.MOD_ID)
 public final class MobSensesForge {
+
+    private static final String CHANGE_TARGET_EVENT =
+            "net.minecraftforge.event.entity.living.LivingChangeTargetEvent";
 
     public MobSensesForge(FMLJavaModLoadingContext context) {
         ModLog.use(new Slf4jLog());
@@ -66,7 +73,7 @@ public final class MobSensesForge {
         });
         MinecraftForge.EVENT_BUS.addListener(MobSensesForge::gameEvent);
         MinecraftForge.EVENT_BUS.addListener(MobSensesForge::livingVisibility);
-        MinecraftForge.EVENT_BUS.addListener(MobSensesForge::changeTarget);
+        registerTargetChangeListener();
         if (FMLEnvironment.dist.isClient()) {
             ForgeClientHooks.register(context);
         }
@@ -109,13 +116,41 @@ public final class MobSensesForge {
         }
     }
 
-    private static void changeTarget(LivingChangeTargetEvent e) {
+    /**
+     * Registers a listener for {@code LivingChangeTargetEvent} when running on Forge 43.1+.
+     * Forge 43.0.x lacks this event, so resolving it reflectively avoids {@code NoClassDefFoundError}
+     * at startup and lets older builds fall back gracefully to {@code LivingVisibilityEvent} and
+     * server-tick stealth checks.
+     */
+    @SuppressWarnings("unchecked")
+    private static void registerTargetChangeListener() {
+        Class<Event> eventClass;
+        Method getEntity;
+        Method getNewTarget;
+        Method setCanceled;
         try {
-            if (e.getEntity() instanceof Mob mob && ServerHearing.shouldVetoTargetChange(mob, e.getNewTarget())) {
-                e.setCanceled(true);
+            Class<?> raw = Class.forName(CHANGE_TARGET_EVENT);
+            if (!Event.class.isAssignableFrom(raw)) {
+                return;
             }
-        } catch (Throwable t) {
-            ModLog.failure("Checking target change", t);
+            eventClass = (Class<Event>) raw;
+            getEntity = eventClass.getMethod("getEntity");
+            getNewTarget = eventClass.getMethod("getNewTarget");
+            setCanceled = eventClass.getMethod("setCanceled", boolean.class);
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            return;
         }
+        Consumer<Event> listener = event -> {
+            try {
+                if (getEntity.invoke(event) instanceof Mob mob
+                        && getNewTarget.invoke(event) instanceof LivingEntity newTarget
+                        && ServerHearing.shouldVetoTargetChange(mob, newTarget)) {
+                    setCanceled.invoke(event, true);
+                }
+            } catch (Throwable t) {
+                ModLog.failure("Checking target change", t);
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, eventClass, listener);
     }
 }
