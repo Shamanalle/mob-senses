@@ -239,6 +239,15 @@ public final class MobSenses {
      * adaptive base range {@code baseRange}.
      */
     public static void voiceEvent(String world, double x, double y, double z, double baseRange) {
+        voiceEvent(world, x, y, z, baseRange, null);
+    }
+
+    /**
+     * Records a voice noise emitted by a speaking player {@code sourcePlayerId} at {@code (x, y, z)} in
+     * {@code world} with adaptive base range {@code baseRange}.
+     */
+    public static void voiceEvent(String world, double x, double y, double z, double baseRange,
+                                  java.util.UUID sourcePlayerId) {
         try {
             if (!settings.voice() || baseRange <= 0.0) {
                 return;
@@ -250,7 +259,7 @@ public final class MobSenses {
             double range = NoiseModel.effectiveRange(baseRange, preset, settings.hearing());
             if (range >= NoiseModel.MIN_AUDIBLE_RANGE) {
                 NOISE.record(System.currentTimeMillis());
-                COALESCER.record(world, NoiseModel.Kind.VOICE, "mobsenses:voice", x, y, z, range);
+                COALESCER.record(world, NoiseModel.Kind.VOICE, "mobsenses:voice", x, y, z, range, sourcePlayerId);
             }
         } catch (Throwable t) {
             ModLog.failure("Handling a voice event", t);
@@ -316,7 +325,7 @@ public final class MobSenses {
             }
             if (range >= NoiseModel.MIN_AUDIBLE_RANGE) {
                 NOISE.record(now);
-                COALESCER.record(world, kind, event, x, y, z, range);
+                COALESCER.record(world, kind, event, x, y, z, range, sourcePlayerId);
                 java.util.UUID localId = localPlayerId;
                 if (playerInvolved && (localId == null || (sourcePlayerId != null && localId.equals(sourcePlayerId)))) {
                     HUD.onLocalNoise(range, now);

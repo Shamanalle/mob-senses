@@ -511,4 +511,43 @@ class ServerSettingsTest {
         assertEquals(25.0, reloaded.flashlightBeamAngle(), 1e-6);
         assertEquals(24.0, reloaded.vehicleEngineRange(), 1e-6);
     }
+
+    @Test
+    void blacklistAliasesAndIncrementalAddRemoveWorkAcrossMobSets() {
+        assertEquals("ignored_mobs", ServerSettings.canonicalOptionKey("mob_blacklist"));
+        assertEquals("ignored_mobs", ServerSettings.canonicalOptionKey("blacklist"));
+        assertEquals("ignored_mobs", ServerSettings.canonicalOptionKey("ignored"));
+        assertEquals("extra_listeners", ServerSettings.canonicalOptionKey("mob_whitelist"));
+        assertEquals("extra_listeners", ServerSettings.canonicalOptionKey("whitelist"));
+        assertTrue(ServerSettings.categoryKeys("blacklist").contains("ignored_mobs"));
+
+        ServerSettings s = new ServerSettings(null);
+        assertTrue(s.setOption("blacklist", "guardvillagers:guard"));
+        assertTrue(s.isIgnoredMob("guardvillagers:guard"));
+        assertTrue(s.setOption("mob_blacklist", "+recruits:*, +simpleenemymod:pmcunit"));
+        assertTrue(s.isIgnoredMob("guardvillagers:guard"));
+        assertTrue(s.isIgnoredMob("recruits:bowman"));
+        assertTrue(s.isIgnoredMob("simpleenemymod:pmcunit"));
+
+        assertTrue(s.setOption("ignored_mobs", "-guardvillagers:guard"));
+        assertFalse(s.isIgnoredMob("guardvillagers:guard"));
+        assertTrue(s.isIgnoredMob("recruits:bowman"));
+
+        assertTrue(s.setOption("extra_listeners", "+alexsmobs:murmur"));
+        assertTrue(s.isExtraListener("alexsmobs:murmur"));
+        assertTrue(s.setOption("whitelist", "+mutantmonsters:*"));
+        assertTrue(s.isExtraListener("alexsmobs:murmur"));
+        assertTrue(s.isExtraListener("mutantmonsters:mutant_zombie"));
+        assertTrue(s.setOption("extra_listeners", "-alexsmobs:murmur"));
+        assertFalse(s.isExtraListener("alexsmobs:murmur"));
+
+        assertTrue(s.setOption("scent_mobs", "+minecraft:wolf, +minecraft:fox"));
+        assertTrue(s.isScentMob("minecraft:wolf"));
+        assertTrue(s.setOption("scent_mobs", "-minecraft:wolf"));
+        assertFalse(s.isScentMob("minecraft:wolf"));
+        assertTrue(s.isScentMob("minecraft:fox"));
+
+        assertTrue(s.setOption("blacklist", "clear"));
+        assertTrue(s.ignoredMobs().isEmpty());
+    }
 }

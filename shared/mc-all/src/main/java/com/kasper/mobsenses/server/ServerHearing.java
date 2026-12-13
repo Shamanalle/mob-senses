@@ -23,10 +23,12 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -113,6 +115,8 @@ public final class ServerHearing {
     private static final List<Method> SILENCED_FIRE_HELPERS = findSilencedFireHelpers();
     private static final List<Field> ITEM_ENTITY_INT_FIELDS = findItemEntityIntFields();
     private static final Map<Class<?>, Optional<Method>> MAGAZINE_CAPACITY_METHODS = new ConcurrentHashMap<>();
+    private static final Method SERVER_LEVEL_GET_ENTITY_UUID = findServerLevelGetEntityByUuid();
+    private static final Map<Class<?>, OwnerProbe> OWNER_PROBES = new ConcurrentHashMap<>();
 
     private static final class DecoyTrack {
         final UUID ownerId;
@@ -445,22 +449,41 @@ public final class ServerHearing {
                 continue;
             }
             String name = m.getName();
+            if (!isMinecraftReturnType(m)) {
+                continue;
+            }
             if ("getTag".equals(name) || "method_7969".equals(name) || "m_41783_".equals(name)
                     || "func_77978_p".equals(name)) {
-                getTag = m;
+                getTag = preferMinecraftDeclaringClass(getTag, m);
             } else if ("getComponents".equals(name) || "method_57353".equals(name)) {
-                getComponents = m;
+                getComponents = preferMinecraftDeclaringClass(getComponents, m);
             } else if ("getEnchantments".equals(name) || "method_58657".equals(name)) {
-                getEnchantments = m;
+                getEnchantments = preferMinecraftDeclaringClass(getEnchantments, m);
             } else if ("getEnchantmentTags".equals(name) || "method_7921".equals(name)
                     || "m_41785_".equals(name) || "func_77986_q".equals(name)) {
-                getEnchantmentTags = m;
+                getEnchantmentTags = preferMinecraftDeclaringClass(getEnchantmentTags, m);
             }
         }
         ITEM_GET_TAG = getTag;
         ITEM_GET_COMPONENTS = getComponents;
         ITEM_GET_ENCHANTMENTS = getEnchantments;
         ITEM_GET_ENCHANTMENT_TAGS = getEnchantmentTags;
+    }
+
+    private static boolean isMinecraftReturnType(Method m) {
+        return m != null && m.getReturnType().getName().startsWith("net.minecraft.");
+    }
+
+    private static Method preferMinecraftDeclaringClass(Method current, Method candidate) {
+        if (current == null) {
+            return candidate;
+        }
+        String currentDecl = current.getDeclaringClass().getName();
+        String candDecl = candidate.getDeclaringClass().getName();
+        if (!currentDecl.startsWith("net.minecraft.") && candDecl.startsWith("net.minecraft.")) {
+            return candidate;
+        }
+        return current;
     }
 
     private static final Set<String> DEFAULT_LISTENERS = new HashSet<>(Arrays.asList(
@@ -619,7 +642,7 @@ public final class ServerHearing {
                     LAST_DECOY_DROP_MS.entrySet().removeIf(e -> (nowCleanup - e.getValue()) > 5_000L);
                 }
                 if (!TRACKED_DECOYS.isEmpty()) {
-                    TRACKED_DECOYS.entrySet().removeIf(e -> (nowCleanup - e.getValue().startedAtMs) > 6_000L);
+                    TRACKED_DECOYS.entrySet().removeIf(e -> (nowCleanup - e.getValue().startedAtMs) > 12_000L);
                 }
                 if (!LEGITIMATE_PURSUIT.isEmpty()) {
                     LEGITIMATE_PURSUIT.entrySet().removeIf(e -> (nowCleanup - e.getValue().atMs) > 15_000L);
@@ -677,7 +700,7 @@ public final class ServerHearing {
                 }
                 double voiceRange = MobSenses.voice().pollPendingRange(player.getUUID(), now);
                 if (voiceRange > 0.0) {
-                    MobSenses.voiceEvent(worldId, player.getX(), player.getEyeY(), player.getZ(), voiceRange);
+                    MobSenses.voiceEvent(worldId, player.getX(), player.getEyeY(), player.getZ(), voiceRange, player.getUUID());
                 }
             }
         }
@@ -696,10 +719,15 @@ public final class ServerHearing {
         // 1d. Track Q-dropped decoy items until they hit ground or water
         tickDroppedItemDecoys(level, worldId, now);
 
+        // 1e. Poll active speakers, radios, cinemas, and portable audio blocks once per second
+        if ((serverTickCounter % 20L) == 0L) {
+            AudioBlockCompat.tickLevel(level, worldId);
+        }
+
         // 2. Dispatch coalesced hearing & voice events through wall occlusion
         List<NoiseCoalescer.Alerted<Mob>> alertedList = MobSenses.coalescer().dispatchWorld(
                 worldId,
-                (ex, ey, ez, radius) -> findCandidateListeners(level, ex, ey, ez, radius),
+                noise -> findCandidateListeners(level, noise),
                 (sx, sy, sz, tx, ty, tz) -> BlockAcoustics.traceBundle(level, sx, sy, sz, tx, ty, tz));
 
         double normalSpeed = MobSenses.settings().investigateSpeed();
@@ -710,13 +738,9 @@ public final class ServerHearing {
         for (NoiseCoalescer.Alerted<Mob> alerted : alertedList) {
             Mob mob = alerted.mob();
             NoiseCoalescer.CoalescedNoise noise = alerted.noise();
-            Player noisePlayer = null;
-            if (SemCompat.isSemUnit(mob)) {
-                noisePlayer = level.getNearestPlayer(noise.x(), noise.y(), noise.z(), 8.0,
-                        e -> e instanceof Player && !e.isSpectator());
-                if (!isHostileListenerFor(mob, noisePlayer)) {
-                    continue;
-                }
+            Player noisePlayer = resolveNoisePlayer(level, noise);
+            if (!isHostileListenerFor(mob, noisePlayer)) {
+                continue;
             }
             double speed = TacticalTargets.isUrgentEvent(noise.kind(), noise.eventId()) ? urgentSpeed : normalSpeed;
             TacticalTargets.Point3 safeGoal = TacticalTargets.resolveSafeGoal(
@@ -1165,7 +1189,7 @@ public final class ServerHearing {
                     maxX + boxPad, maxY + 6.0, maxZ + boxPad);
             List<Mob> trackers = level.getEntitiesOfClass(Mob.class, scentBox,
                     m -> m.isAlive() && !m.isNoAi() && getCombatTarget(m) == null
-                            && isScentTrackerMob(m) && !SemCompat.isNonHostileTo(m, player));
+                            && isScentTrackerMob(m) && !isAlliedOrNonHostile(m, player));
             int alertedCount = 0;
             for (Mob mob : trackers) {
                 ScentModel.Crumb crumb = MobSenses.scent().findNearestScent(
@@ -1407,22 +1431,30 @@ public final class ServerHearing {
         if (stack == null || stack.isEmpty()) {
             return "";
         }
-        try {
-            if (ITEM_GET_COMPONENTS != null) {
-                Object comp = ITEM_GET_COMPONENTS.invoke(stack);
-                if (comp != null) {
-                    return comp.toString();
-                }
-            }
-            if (ITEM_GET_TAG != null) {
+        String tagStr = "";
+        if (ITEM_GET_TAG != null) {
+            try {
                 Object tag = ITEM_GET_TAG.invoke(stack);
                 if (tag != null) {
-                    return tag.toString();
+                    tagStr = tag.toString();
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
-        return "";
+        String compStr = "";
+        if (ITEM_GET_COMPONENTS != null) {
+            try {
+                Object comp = ITEM_GET_COMPONENTS.invoke(stack);
+                if (comp != null) {
+                    compStr = comp.toString();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!tagStr.isEmpty() && !compStr.isEmpty() && !tagStr.equals(compStr)) {
+            return tagStr + " " + compStr;
+        }
+        return !tagStr.isEmpty() ? tagStr : compStr;
     }
 
     /**
@@ -1975,22 +2007,30 @@ public final class ServerHearing {
         if (stack == null || stack.isEmpty()) {
             return "";
         }
-        try {
-            if (ITEM_GET_ENCHANTMENTS != null) {
-                Object ench = ITEM_GET_ENCHANTMENTS.invoke(stack);
-                if (ench != null) {
-                    return ench.toString().toLowerCase(Locale.ROOT);
-                }
-            }
-            if (ITEM_GET_ENCHANTMENT_TAGS != null) {
+        String tagStr = "";
+        if (ITEM_GET_ENCHANTMENT_TAGS != null) {
+            try {
                 Object tags = ITEM_GET_ENCHANTMENT_TAGS.invoke(stack);
                 if (tags != null) {
-                    return tags.toString().toLowerCase(Locale.ROOT);
+                    tagStr = tags.toString().toLowerCase(Locale.ROOT);
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
-        return "";
+        String enchStr = "";
+        if (ITEM_GET_ENCHANTMENTS != null) {
+            try {
+                Object ench = ITEM_GET_ENCHANTMENTS.invoke(stack);
+                if (ench != null) {
+                    enchStr = ench.toString().toLowerCase(Locale.ROOT);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!tagStr.isEmpty() && !enchStr.isEmpty() && !tagStr.equals(enchStr)) {
+            return tagStr + " " + enchStr;
+        }
+        return !tagStr.isEmpty() ? tagStr : enchStr;
     }
 
     public static boolean hasStealthEnchant(Player player) {
@@ -2018,9 +2058,20 @@ public final class ServerHearing {
 
     public static List<NoiseCoalescer.Candidate<Mob>> findCandidateListeners(
             ServerLevel level, double x, double y, double z, double radius) {
+        return findCandidateListeners(level, x, y, z, radius, null);
+    }
+
+    public static List<NoiseCoalescer.Candidate<Mob>> findCandidateListeners(
+            ServerLevel level, NoiseCoalescer.CoalescedNoise noise) {
+        Player sourcePlayer = resolveNoisePlayer(level, noise);
+        return findCandidateListeners(level, noise.x(), noise.y(), noise.z(), noise.range(), sourcePlayer);
+    }
+
+    private static List<NoiseCoalescer.Candidate<Mob>> findCandidateListeners(
+            ServerLevel level, double x, double y, double z, double radius, Player sourcePlayer) {
         AABB box = new AABB(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius);
         List<Mob> mobs = level.getEntitiesOfClass(Mob.class, box,
-                m -> isListener(m) && getCombatTarget(m) == null);
+                m -> isHostileListenerFor(m, sourcePlayer) && getCombatTarget(m) == null);
         List<NoiseCoalescer.Candidate<Mob>> candidates = new ArrayList<>(mobs.size());
         for (Mob m : mobs) {
             candidates.add(new NoiseCoalescer.Candidate<>(m, m.getX(), m.getY(), m.getZ(), m.getEyeY()));
@@ -2028,11 +2079,33 @@ public final class ServerHearing {
         return candidates;
     }
 
+    private static Player resolveNoisePlayer(ServerLevel level, NoiseCoalescer.CoalescedNoise noise) {
+        if (level == null || noise == null) {
+            return null;
+        }
+        if (noise.sourcePlayerId() != null) {
+            Player byId = level.getPlayerByUUID(noise.sourcePlayerId());
+            return (byId != null && !byId.isSpectator()) ? byId : null;
+        }
+        if (noise.kind() == NoiseModel.Kind.GUNSHOT
+                || noise.kind() == NoiseModel.Kind.COMBAT
+                || noise.kind() == NoiseModel.Kind.STEP
+                || noise.kind() == NoiseModel.Kind.VOICE
+                || noise.kind() == NoiseModel.Kind.EAT) {
+            return level.getNearestPlayer(noise.x(), noise.y(), noise.z(), 8.0,
+                    e -> e instanceof Player && !e.isSpectator());
+        }
+        return null;
+    }
+
     public static boolean isListener(Mob mob) {
         if (mob == null || !mob.isAlive() || mob.isNoAi()) {
             return false;
         }
         if (SemCompat.isAlwaysNonHostile(mob)) {
+            return false;
+        }
+        if (mob instanceof TamableAnimal && ((TamableAnimal) mob).isTame()) {
             return false;
         }
         EntityType<?> type = mob.getType();
@@ -2057,10 +2130,181 @@ public final class ServerHearing {
 
     /**
      * Whether {@code mob} is an eligible hostile stealth listener toward {@code player} (excluding
-     * neutral medics, allied PMC units/commanders, config-friendly SEM factions, and diplomatic allies).
+     * neutral medics, allied PMC units/commanders, config-friendly SEM factions, diplomatic/team
+     * allies, and tamed or player-owned guards/summons).
      */
     public static boolean isHostileListenerFor(Mob mob, Player player) {
-        return isListener(mob) && !SemCompat.isNonHostileTo(mob, player);
+        return isListener(mob) && !isAlliedOrNonHostile(mob, player);
+    }
+
+    private static boolean isAlliedOrNonHostile(Mob mob, Player player) {
+        if (SemCompat.isNonHostileTo(mob, player)) {
+            return true;
+        }
+        if (player != null && mob.isAlliedTo(player)) {
+            return true;
+        }
+        return isOwnedOrTamedByPlayer(mob, player);
+    }
+
+    private static boolean isOwnedOrTamedByPlayer(Mob mob, Player player) {
+        if (mob == null) {
+            return false;
+        }
+        if (mob instanceof TamableAnimal && ((TamableAnimal) mob).isTame()) {
+            return true;
+        }
+        if (mob instanceof Vex) {
+            return false;
+        }
+        OwnerProbe probe = OWNER_PROBES.computeIfAbsent(mob.getClass(), ServerHearing::buildOwnerProbe);
+        if (probe.isTamed != null) {
+            try {
+                if (Boolean.TRUE.equals(probe.isTamed.invoke(mob))) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (probe.getOwner != null) {
+            try {
+                Object owner = probe.getOwner.invoke(mob);
+                if (owner instanceof Player) {
+                    return true;
+                }
+                if (owner instanceof Mob) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        UUID ownerUuid = probe.resolveOwnerUuid(mob);
+        if (ownerUuid != null) {
+            if (player != null && ownerUuid.equals(player.getUUID())) {
+                return true;
+            }
+            Level lvl = entityLevel(mob);
+            if (lvl instanceof ServerLevel) {
+                Entity resolved = lookupEntityByUuid((ServerLevel) lvl, ownerUuid);
+                if (resolved instanceof Mob) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static Entity lookupEntityByUuid(ServerLevel level, UUID uuid) {
+        if (level == null || uuid == null) {
+            return null;
+        }
+        Player player = level.getPlayerByUUID(uuid);
+        if (player != null) {
+            return player;
+        }
+        if (SERVER_LEVEL_GET_ENTITY_UUID != null) {
+            try {
+                Object res = SERVER_LEVEL_GET_ENTITY_UUID.invoke(level, uuid);
+                if (res instanceof Entity) {
+                    return (Entity) res;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Method findServerLevelGetEntityByUuid() {
+        String[] names = {"getEntity", "method_14190", "m_8791_"};
+        for (Class<?> c = ServerLevel.class; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (String name : names) {
+                try {
+                    Method m = c.getDeclaredMethod(name, UUID.class);
+                    if (!Modifier.isPublic(m.getModifiers())) {
+                        m.setAccessible(true);
+                    }
+                    return m;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static OwnerProbe buildOwnerProbe(Class<?> cls) {
+        Method getOwner = findZeroArgMethod(new Class<?>[]{cls}, Entity.class, true,
+                new String[]{"getOwner", "method_24921", "method_6139", "m_21826_"});
+        Method getOwnerUuid = findZeroArgMethod(new Class<?>[]{cls}, UUID.class, false,
+                new String[]{"getOwnerUUID", "getOwnerId", "method_6139", "m_21805_"});
+        Method getOwnerRef = null;
+        Method refGetUuid = null;
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (String name : new String[]{"getOwnerReference", "method_66292"}) {
+                try {
+                    Method m = c.getDeclaredMethod(name);
+                    if (m.getParameterCount() == 0 && !m.getReturnType().isPrimitive()
+                            && m.getReturnType() != UUID.class && !Entity.class.isAssignableFrom(m.getReturnType())) {
+                        if (!Modifier.isPublic(m.getModifiers())) {
+                            m.setAccessible(true);
+                        }
+                        getOwnerRef = m;
+                        refGetUuid = findZeroArgMethod(new Class<?>[]{m.getReturnType()}, UUID.class, false,
+                                new String[]{"getUUID", "uuid", "method_66255"});
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (getOwnerRef != null) {
+                break;
+            }
+        }
+        Method isTamed = cls.getName().startsWith("net.minecraft.")
+                ? null
+                : findZeroArgMethod(new Class<?>[]{cls}, boolean.class, false, new String[]{"isTamed", "isTame"});
+        return new OwnerProbe(getOwner, getOwnerUuid, getOwnerRef, refGetUuid, isTamed);
+    }
+
+    private static final class OwnerProbe {
+        final Method getOwner;
+        final Method getOwnerUuid;
+        final Method getOwnerRef;
+        final Method refGetUuid;
+        final Method isTamed;
+
+        OwnerProbe(Method getOwner, Method getOwnerUuid, Method getOwnerRef, Method refGetUuid, Method isTamed) {
+            this.getOwner = getOwner;
+            this.getOwnerUuid = getOwnerUuid;
+            this.getOwnerRef = getOwnerRef;
+            this.refGetUuid = refGetUuid;
+            this.isTamed = isTamed;
+        }
+
+        UUID resolveOwnerUuid(Mob mob) {
+            if (getOwnerUuid != null) {
+                try {
+                    Object res = getOwnerUuid.invoke(mob);
+                    if (res instanceof UUID) {
+                        return (UUID) res;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (getOwnerRef != null && refGetUuid != null) {
+                try {
+                    Object ref = getOwnerRef.invoke(mob);
+                    if (ref != null) {
+                        Object res = refGetUuid.invoke(ref);
+                        if (res instanceof UUID) {
+                            return (UUID) res;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return null;
+        }
     }
 
     private static Player responsiblePlayer(ServerLevel level, Entity source, NoiseModel.Kind kind, double x, double y, double z) {
@@ -2094,7 +2338,7 @@ public final class ServerHearing {
             if (player.isSpectator() || BypassPermission.hasBypass(player)) {
                 continue;
             }
-            if (alertedMob != null && SemCompat.isNonHostileTo(alertedMob, player)) {
+            if (alertedMob != null && isAlliedOrNonHostile(alertedMob, player)) {
                 continue;
             }
             double dx = player.getX() - x;
@@ -2166,7 +2410,7 @@ public final class ServerHearing {
             double px = player.getX();
             double py = player.getEyeY();
             double pz = player.getZ();
-            AABB box = new AABB(px - 2.6, py - 2.6, pz - 2.6, px + 2.6, py + 2.6, pz + 2.6);
+            AABB box = new AABB(px - 3.6, py - 3.6, pz - 3.6, px + 3.6, py + 3.6, pz + 3.6);
             List<ItemEntity> dropped = level.getEntitiesOfClass(ItemEntity.class, box,
                     it -> it != null && it.isAlive() && it.tickCount <= 3 && !TRACKED_DECOYS.containsKey(it.getId()));
             for (ItemEntity item : dropped) {
@@ -2186,7 +2430,7 @@ public final class ServerHearing {
                 continue;
             }
             Entity ent = level.getEntity(entry.getKey());
-            if (!(ent instanceof ItemEntity item) || !item.isAlive() || (now - track.startedAtMs) > 6000L) {
+            if (!(ent instanceof ItemEntity item) || !item.isAlive() || (now - track.startedAtMs) > 12_000L) {
                 TRACKED_DECOYS.remove(entry.getKey());
                 continue;
             }
@@ -2235,15 +2479,20 @@ public final class ServerHearing {
         double dx = item.getX() - player.getX();
         double dy = item.getY() - dropY;
         double dz = item.getZ() - player.getZ();
-        if (dx * dx + dy * dy + dz * dz > 2.25) {
+        if (dx * dx + dy * dy + dz * dz > 6.25) {
             return false;
         }
         Vec3 vel = item.getDeltaMovement();
-        if ((vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) < 0.025) {
+        double speedSq = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z;
+        if (speedSq < 0.008) {
             return false;
         }
         Vec3 look = player.getLookAngle();
-        return (vel.x * look.x + vel.y * look.y + vel.z * look.z) > 0.04;
+        double dot = vel.x * look.x + vel.y * look.y + vel.z * look.z;
+        if (dot > 0.03) {
+            return true;
+        }
+        return look.y < -0.5 && vel.y < -0.05;
     }
 
     private static void tickAmbushReactions(ServerLevel level, Preset preset, long now) {

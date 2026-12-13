@@ -21,7 +21,7 @@ public final class AdminCommands {
             "status", "preset", "hearing", "sight", "voice", "world",
             "set", "get", "reset", "hud", "debug", "reload", "help");
     private static final List<String> CATEGORIES = Jv.listOf(
-            "core", "server", "guns", "sounds", "vehicles", "stealth", "voice", "sight", "flashlight", "fov", "scent", "mobs", "ai", "ambush", "all");
+            "core", "server", "guns", "sounds", "vehicles", "stealth", "voice", "sight", "flashlight", "fov", "scent", "mobs", "ai", "ambush", "blacklist", "all");
     private static final List<String> HUD_MODES = Jv.listOf(
             "on", "off", "tactical", "minimal", "compact", "full", "auto_hide", "range", "style",
             "opacity", "offset", "bar", "reset",
@@ -733,6 +733,21 @@ public final class AdminCommands {
             case "thunder_muffling":
             case "feather_falling_muffling":
                 return Jv.listOf("0", "0.25", "0.45", "0.6");
+            case "ignored_mobs":
+            case "extra_listeners":
+            case "scent_mobs": {
+                ServerSettings s = MobSenses.settings();
+                java.util.Set<String> active = "ignored_mobs".equals(ServerSettings.canonicalOptionKey(key))
+                        ? s.ignoredMobs()
+                        : ("extra_listeners".equals(ServerSettings.canonicalOptionKey(key)) ? s.extraListeners() : s.scentMobs());
+                List<String> out = new ArrayList<>();
+                out.add("clear");
+                out.add("default");
+                for (String entry : active) {
+                    out.add("-" + entry);
+                }
+                return out;
+            }
             case "language":
                 return java.util.Arrays.asList(ServerText.LANGUAGES);
             default: {

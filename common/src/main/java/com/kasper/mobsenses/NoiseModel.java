@@ -167,6 +167,7 @@ public final class NoiseModel {
             case "note_block_play":
             case "instrument_play":
             case "jukebox_play":
+            case "speaker_play":
                 return Kind.NOTE_BLOCK;
             case "eat":
             case "drink":

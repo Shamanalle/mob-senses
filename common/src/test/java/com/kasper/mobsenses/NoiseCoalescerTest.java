@@ -154,4 +154,38 @@ class NoiseCoalescerTest {
                 "minecraft:overworld", NoiseModel.Kind.VEHICLE, 2.0, 64.0, 2.0, 24.0, t0 + 200L);
         assertEquals(24.0, vehicleThroughExplosion, 1e-6);
     }
+
+    @Test
+    void preservesSourcePlayerIdForLoudestEventAndPassesItToNoiseCandidateFinder() {
+        NoiseCoalescer coalescer = new NoiseCoalescer();
+        java.util.UUID sniper = java.util.UUID.randomUUID();
+        java.util.UUID walker = java.util.UUID.randomUUID();
+
+        // Quieter event arrives second in the same chunk -> keeps sniper (loudest event)
+        coalescer.record("minecraft:overworld", NoiseModel.Kind.GUNSHOT, "mobsenses:gunshot",
+                4.0, 64.0, 4.0, 40.0, sniper);
+        coalescer.record("minecraft:overworld", NoiseModel.Kind.STEP, "minecraft:step",
+                5.0, 64.0, 5.0, 8.0, walker);
+
+        // Louder event in adjacent chunk overrides earlier quieter one
+        coalescer.record("minecraft:overworld", NoiseModel.Kind.STEP, "minecraft:step",
+                20.0, 64.0, 4.0, 8.0, walker);
+        coalescer.record("minecraft:overworld", NoiseModel.Kind.BELL, "minecraft:bell_ring",
+                22.0, 64.0, 4.0, 32.0, sniper);
+
+        List<java.util.UUID> seenSources = new ArrayList<>();
+        List<NoiseCoalescer.Alerted<String>> alerted = coalescer.dispatchWorld(
+                "minecraft:overworld",
+                noise -> {
+                    seenSources.add(noise.sourcePlayerId());
+                    return java.util.Collections.singletonList(
+                            new NoiseCoalescer.Candidate<>("mob", noise.x() + 1.0, noise.y(), noise.z(), noise.y() + 1.6));
+                },
+                (sx, sy, sz, tx, ty, tz) -> 0.0);
+
+        assertEquals(2, alerted.size());
+        assertEquals(Arrays.asList(sniper, sniper), seenSources);
+        assertEquals(sniper, alerted.get(0).noise().sourcePlayerId());
+        assertEquals(sniper, alerted.get(1).noise().sourcePlayerId());
+    }
 }

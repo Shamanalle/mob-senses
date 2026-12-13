@@ -353,4 +353,23 @@ class AdminCommandsTest {
             MobSenses.coalescer().clear();
         }
     }
+
+    @Test
+    void blacklistIncrementalCommandsAndSuggestionsWork() {
+        assertFalse(AdminCommands.execute("set blacklist +guardvillagers:guard", CONSOLE).refused());
+        assertTrue(MobSenses.settings().isIgnoredMob("guardvillagers:guard"));
+
+        assertFalse(AdminCommands.execute("set ignored_mobs +recruits:*", CONSOLE).refused());
+        assertTrue(MobSenses.settings().isIgnoredMob("guardvillagers:guard"));
+        assertTrue(MobSenses.settings().isIgnoredMob("recruits:recruit"));
+
+        List<String> suggest = AdminCommands.suggestions("set ignored_mobs ", CONSOLE);
+        assertTrue(suggest.contains("clear"));
+        assertTrue(suggest.contains("-guardvillagers:guard"));
+        assertTrue(suggest.contains("-recruits:*"));
+
+        assertFalse(AdminCommands.execute("set ignored_mobs -guardvillagers:guard", CONSOLE).refused());
+        assertFalse(MobSenses.settings().isIgnoredMob("guardvillagers:guard"));
+        assertTrue(MobSenses.settings().isIgnoredMob("recruits:recruit"));
+    }
 }

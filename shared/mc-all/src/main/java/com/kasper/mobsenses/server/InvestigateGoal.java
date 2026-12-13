@@ -192,6 +192,13 @@ public final class InvestigateGoal extends Goal {
                     + (this.targetZ - mob.getZ()) * (this.targetZ - mob.getZ());
             double nextDistSq = (x - mob.getX()) * (x - mob.getX())
                     + (z - mob.getZ()) * (z - mob.getZ());
+            if (sameSpotDistSq < 4.0 && nextDistSq <= ARRIVAL_DIST_SQ && Math.abs(y - mob.getY()) <= 2.5) {
+                this.lastAlertMs = now;
+                int configuredTicks = (int) Math.round(MobSenses.settings().investigationSeconds() * 20.0);
+                this.ticksRemaining = Math.max(this.ticksRemaining, configuredTicks);
+                mob.getLookControl().setLookAt(x, y + 0.5, z);
+                return false;
+            }
             if (TacticalTargets.shouldKeepCloserTarget(
                     this.lookTicks, this.speedModifier, speed, curDistSq, nextDistSq,
                     upgradingFromSuspicion || bypassCooldown || forceRetarget)) {

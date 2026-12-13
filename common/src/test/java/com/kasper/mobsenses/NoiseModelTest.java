@@ -600,4 +600,19 @@ class NoiseModelTest {
         assertEquals(0.0, NoiseModel.baseRange("minecraft:elytra_glide", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
         assertEquals(0.0, NoiseModel.baseRange("minecraft:teleport", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
     }
+
+    @Test
+    void speakerPlayClassifiesAsNoteBlockScalesWithNoteBlockRangeAndDisablesAtZero() {
+        assertEquals(NoiseModel.Kind.NOTE_BLOCK, NoiseModel.classifyEvent("mobsenses:speaker_play"));
+        assertFalse(NoiseModel.Kind.NOTE_BLOCK.requiresPlayerSource());
+
+        ServerSettings cfg = new ServerSettings(null);
+        assertEquals(28.0, NoiseModel.baseRange("mobsenses:speaker_play", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
+
+        assertTrue(cfg.setOption("note_block_range", "14"));
+        assertEquals(14.0, NoiseModel.baseRange("mobsenses:speaker_play", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
+
+        assertTrue(cfg.setOption("note_block_range", "0"));
+        assertEquals(0.0, NoiseModel.baseRange("mobsenses:speaker_play", NoiseModel.Posture.WALKING, null, null, cfg), 1e-6);
+    }
 }

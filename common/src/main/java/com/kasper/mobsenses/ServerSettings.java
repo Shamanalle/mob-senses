@@ -238,6 +238,14 @@ public final class ServerSettings {
             case "engine_range":
             case "vehicles_range":
                 return "vehicle_engine_range";
+            case "mob_blacklist":
+            case "blacklist":
+            case "ignored":
+                return "ignored_mobs";
+            case "mob_whitelist":
+            case "whitelist":
+            case "listeners":
+                return "extra_listeners";
             default:
                 return key;
         }
@@ -1292,6 +1300,9 @@ public final class ServerSettings {
                         "blood_particles", "scent_mobs");
             case "ambush":
                 return Jv.listOf("ambush_reaction_enabled", "ambush_flee_health_threshold");
+            case "blacklist":
+            case "whitelist":
+                return Jv.listOf("ignored_mobs", "extra_listeners", "ignore_bosses");
             case "mobs":
             case "horde":
             case "ai":
@@ -1757,9 +1768,7 @@ public final class ServerSettings {
                     setBloodParticles(parseStrictBool(val));
                     return true;
                 case "scent_mobs":
-                    setScentMobs("none".equalsIgnoreCase(val) || "clear".equalsIgnoreCase(val)
-                            ? Collections.<String>emptySet()
-                            : parseCsvSet(val));
+                    setScentMobs(updateMobSet(scentMobs, val));
                     return true;
                 case "investigate_speed":
                     setInvestigateSpeed(parseDouble(val));
@@ -1804,14 +1813,10 @@ public final class ServerSettings {
                     setIgnoreBosses(parseStrictBool(val));
                     return true;
                 case "extra_listeners":
-                    setExtraListeners("none".equalsIgnoreCase(val) || "clear".equalsIgnoreCase(val)
-                            ? Collections.<String>emptySet()
-                            : parseCsvSet(val));
+                    setExtraListeners(updateMobSet(extraListeners, val));
                     return true;
                 case "ignored_mobs":
-                    setIgnoredMobs("none".equalsIgnoreCase(val) || "clear".equalsIgnoreCase(val)
-                            ? Collections.<String>emptySet()
-                            : parseCsvSet(val));
+                    setIgnoredMobs(updateMobSet(ignoredMobs, val));
                     return true;
                 case "allow_client_hud":
                     setAllowClientHud(parseStrictBool(val));
@@ -2168,6 +2173,47 @@ public final class ServerSettings {
         return fallback;
     }
 
+    private static Set<String> updateMobSet(Set<String> current, String rawVal) {
+        if (rawVal == null || Jv.isBlank(rawVal)
+                || "none".equalsIgnoreCase(rawVal.trim())
+                || "clear".equalsIgnoreCase(rawVal.trim())) {
+            return Collections.emptySet();
+        }
+        String[] parts = rawVal.split(",");
+        boolean incremental = false;
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith("+") || trimmed.startsWith("-")) {
+                incremental = true;
+                break;
+            }
+        }
+        if (!incremental) {
+            return parseCsvSet(rawVal);
+        }
+        Set<String> updated = new LinkedHashSet<>(current);
+        for (String part : parts) {
+            String token = part.trim().toLowerCase(Locale.ROOT);
+            if (token.isEmpty()) {
+                continue;
+            }
+            if (token.startsWith("+")) {
+                String id = token.substring(1).trim();
+                if (!id.isEmpty()) {
+                    updated.add(id);
+                }
+            } else if (token.startsWith("-")) {
+                String id = token.substring(1).trim();
+                if (!id.isEmpty()) {
+                    updated.remove(id);
+                }
+            } else {
+                updated.add(token);
+            }
+        }
+        return updated.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(updated);
+    }
+
     private static Set<String> parseCsvSet(String raw) {
         if (raw == null || Jv.isBlank(raw)) {
             return Collections.emptySet();
@@ -2386,9 +2432,9 @@ public final class ServerSettings {
         lines.add("# Игнорировать ванильных и теговых боссов (Визер, Дракон Края, Древний страж, Хранитель и т.д.), если не добавлены в extra_listeners.");
         lines.add("ignore_bosses=" + ignoreBosses);
         lines.add("");
-        lines.add("# Comma-separated mob IDs or mod namespaces to add as listeners or to ignore completely.");
-        lines.add("# Список ID мобов (или пространств имён модов) через запятую: дополнительные слушатели и игнорируемые мобы.");
-        lines.add("# Example / Пример: extra_listeners=alexsmobs:murmur,mutantmonsters:*");
+        lines.add("# Mob whitelist / blacklist: comma-separated mob IDs or mod namespaces (namespace:*) to add as listeners or ignore completely.");
+        lines.add("# Белый и чёрный списки мобов: ID мобов или пространств имён (namespace:*) через запятую — дополнительные слушатели и игнорируемые мобы.");
+        lines.add("# Examples / Примеры: extra_listeners=alexsmobs:murmur,mutantmonsters:* | ignored_mobs=guardvillagers:guard,recruits:*,simpleenemymod:pmcunit");
         lines.add("extra_listeners=" + String.join(",", extraListeners));
         lines.add("ignored_mobs=" + String.join(",", ignoredMobs));
         lines.add("");

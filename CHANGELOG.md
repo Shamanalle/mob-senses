@@ -5,6 +5,28 @@ each version is in English, then in Russian.
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-13
+
+### English
+
+#### Added
+- **Speaker, radio & media-block distractions.** Zombies and other hostile mobs are now drawn to active speakers, radios, TVs, cinema screens, and projectors from **CineBloco**, **WATERFrAMES**, **Etched**, **Simple Radio**, and other audio-block mods. CineBloco portable players also attract mobs when set to loudspeaker mode (both in hand and placed in the world), while listening with headphones keeps you silent.
+- **Automatic ally protection & quicker mob blacklists.** Tamed companions, owned pets, hired guards, and same-team mobs are now automatically ignored by Mob Senses across Fabric, Quilt, Forge, NeoForge, Paper, and Folia — without using up nearby sound alert slots when you fire a weapon. You can also use `blacklist` as an alias and add or remove mobs one at a time with `/mobsenses set ignored_mobs +mod:mob` or `-mod:mob`.
+
+#### Fixed
+- **Rooftop `Q`-drop item decoys.** Dropping an item with `Q` while looking steeply down from a rooftop or using throw-charge mods now triggers distractions reliably right where the item lands.
+- **Suppressed gunshots alongside backport libraries (MesdagPortLib).** Fixed a conflict on Minecraft 1.20.1 where MesdagPortLib prevented Mob Senses from reading gun attachments, causing suppressed shots to be treated as loud unsuppressed gunfire (and affecting weapon overrides and modded flashlight checks).
+
+### Русский
+
+#### Добавлено
+- **Привлечение мобов звуком колонок, радио и медиаблоков.** Зомби и другие враждебные мобы теперь реагируют на включённые колонки, радиоприёмники, телевизоры, киноэкраны и проекторы из **CineBloco**, **WATERFrAMES**, **Etched**, **Simple Radio** и других похожих модов. Портативные плееры из CineBloco тоже привлекают мобов, когда включён громкоговоритель (и в руках, и поставленные в мире), а в режиме наушников остаются неслышными.
+- **Автоматическая защита союзников и удобный чёрный список мобов.** Приручённые питомцы, наёмные стражники и мобы из вашей команды теперь автоматически игнорируются на Fabric, Quilt, Forge, NeoForge, Paper и Folia — и больше не перехватывают лимит тревоги при вашей стрельбе. Для чёрного списка также добавлен алиас `blacklist`, а добавлять или убирать мобов можно по одному командами `/mobsenses set ignored_mobs +mod:mob` и `-mod:mob`.
+
+#### Исправлено
+- **Бросок приманки на `Q` с крыш.** Бросок предмета клавишей `Q` при взгляде круто вниз с крыши или с модами на усиленный бросок теперь надёжно привлекает мобов к точке падения.
+- **Глушители вместе с библиотеками бэкпорта (MesdagPortLib).** Исправлен конфликт на Minecraft 1.20.1, из-за которого MesdagPortLib мешал Mob Senses считывать обвесы оружия — в результате выстрелы с глушителем считались громкими (а также не работали индивидуальные настройки оружия и проверки модовых фонариков).
+
 ## [1.9.0] - 2026-12-09
 
 ### English

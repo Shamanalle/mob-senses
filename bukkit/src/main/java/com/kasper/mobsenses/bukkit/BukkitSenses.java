@@ -31,6 +31,7 @@ import org.bukkit.entity.Mob;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
+import org.bukkit.entity.Tameable;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
@@ -38,6 +39,9 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.scoreboard.Scoreboard;
+import org.bukkit.scoreboard.ScoreboardManager;
+import org.bukkit.scoreboard.Team;
 import org.bukkit.util.Vector;
 
 import java.lang.reflect.Method;
@@ -457,7 +461,7 @@ public final class BukkitSenses {
                                 Location loc = player.getEyeLocation();
                                 if (loc.getWorld() != null) {
                                     MobSenses.voiceEvent(loc.getWorld().getName(),
-                                            loc.getX(), loc.getY(), loc.getZ(), voiceRange);
+                                            loc.getX(), loc.getY(), loc.getZ(), voiceRange, player.getUniqueId());
                                 }
                             }
                         });
@@ -497,12 +501,13 @@ public final class BukkitSenses {
         Location center = new Location(world, noise.x(), noise.y(), noise.z());
         double r = noise.range();
         Collection<Entity> nearby = world.getNearbyEntities(center, r, r, r);
+        Player sourcePlayer = noise.sourcePlayerId() != null ? Bukkit.getPlayer(noise.sourcePlayerId()) : null;
         List<Mob> candidates = new ArrayList<>();
         long cooldownMs = MobSenses.settings().alertCooldownMs();
         for (Entity entity : nearby) {
             if (entity instanceof Mob) {
                 Mob mob = (Mob) entity;
-                if (!isListener(mob) || mob.getTarget() != null) {
+                if (!isListener(mob) || mob.getTarget() != null || isAlliedOrTamed(mob, sourcePlayer)) {
                     continue;
                 }
                 if (cooldownMs > 0L) {
@@ -578,7 +583,7 @@ public final class BukkitSenses {
                 if (MobSenses.debug()) {
                     sendDebugTrace(world, center, eye);
                 }
-                rallyHordeAround(world, mob, safeGoal.x(), safeGoal.y(), safeGoal.z(), speed,
+                rallyHordeAround(world, mob, sourcePlayer, safeGoal.x(), safeGoal.y(), safeGoal.z(), speed,
                         false, now, hazardWorld, safeFilter);
             }
         }
@@ -637,7 +642,8 @@ public final class BukkitSenses {
                 LivingEntity target = mob.getTarget();
                 if (mob.isValid() && target != null
                         && target.getUniqueId().equals(player.getUniqueId())
-                        && isListener(mob)) {
+                        && isListener(mob)
+                        && !isAlliedOrTamed(mob, player)) {
                     LEGITIMATE_PURSUIT.put(mob.getUniqueId(), new DirectHurt(player.getUniqueId(), now));
                     hunted = true;
                 }
@@ -694,7 +700,7 @@ public final class BukkitSenses {
                     continue;
                 }
                 Mob mob = (Mob) entity;
-                if (!mob.isValid() || mob.getTarget() != null || !isScentTracker(mob)) {
+                if (!mob.isValid() || mob.getTarget() != null || !isScentTracker(mob) || isAlliedOrTamed(mob, player)) {
                     continue;
                 }
                 Location mloc = mob.getLocation();
@@ -711,7 +717,7 @@ public final class BukkitSenses {
                             LAST_ALERT_MS.put(mob.getUniqueId(), now);
                             MobSenses.alerted().record(now);
                             MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
-                            rallyHordeAround(world, mob, safeCrumb.x(), safeCrumb.y(), safeCrumb.z(),
+                            rallyHordeAround(world, mob, player, safeCrumb.x(), safeCrumb.y(), safeCrumb.z(),
                                     investigateSpeed, true, now, hazardWorld, safeFilter);
                             if (MobSenses.debug()) {
                                 sendScentDebugTrace(world, target, mob.getEyeLocation());
@@ -737,7 +743,7 @@ public final class BukkitSenses {
                     continue;
                 }
                 Mob mob = (Mob) entity;
-                if (!isListener(mob) || mob.getTarget() != null) {
+                if (!isListener(mob) || mob.getTarget() != null || isAlliedOrTamed(mob, player)) {
                     continue;
                 }
                 Location mobEye = mob.getEyeLocation();
@@ -756,7 +762,7 @@ public final class BukkitSenses {
                         LAST_ALERT_MS.put(mob.getUniqueId(), now);
                         MobSenses.alerted().record(now);
                         MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
-                        rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                        rallyHordeAround(world, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                                 investigateSpeed, true, now, hazardWorld, safeFilter);
                         if (MobSenses.debug()) {
                             sendDebugTrace(world, pEye, mobEye);
@@ -834,7 +840,8 @@ public final class BukkitSenses {
             LivingEntity target = mob.getTarget();
             if (!mob.isValid() || target == null
                     || !target.getUniqueId().equals(player.getUniqueId())
-                    || !isListener(mob)) {
+                    || !isListener(mob)
+                    || isAlliedOrTamed(mob, player)) {
                 continue;
             }
             boolean recentlyHurt = wasRecentlyHurtDirectly(mob.getUniqueId(), player.getUniqueId(), now);
@@ -922,7 +929,7 @@ public final class BukkitSenses {
                 continue;
             }
             Mob mob = (Mob) entity;
-            if (!isListener(mob) || mob.getTarget() != null) {
+            if (!isListener(mob) || mob.getTarget() != null || isAlliedOrTamed(mob, player)) {
                 continue;
             }
             Location mobEye = mob.getEyeLocation();
@@ -964,7 +971,7 @@ public final class BukkitSenses {
                     LAST_ALERT_MS.put(mob.getUniqueId(), now);
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                    rallyHordeAround(world, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                             investigateSpeed, true, now, hazardWorld, safeFilter);
                     reacted = true;
                 }
@@ -983,7 +990,7 @@ public final class BukkitSenses {
                     LAST_ALERT_MS.put(mob.getUniqueId(), now);
                     MobSenses.alerted().record(now);
                     MobSenses.recordPlayerAlert(player.getUniqueId(), StealthHudState.ALERT_SEARCHING, now);
-                    rallyHordeAround(world, mob, safeSpot.x(), safeSpot.y(), safeSpot.z(),
+                    rallyHordeAround(world, mob, player, safeSpot.x(), safeSpot.y(), safeSpot.z(),
                             investigateSpeed, true, now, hazardWorld, safeFilter);
                     reacted = true;
                 }
@@ -1302,7 +1309,7 @@ public final class BukkitSenses {
 
     /** Rallies nearby idle listener mobs in a golden-angle ring around the investigation target. */
     private static void rallyHordeAround(
-            World world, Mob leader,
+            World world, Mob leader, Player sourcePlayer,
             double x, double y, double z, double speed,
             boolean enforceLeaderCooldown, long now,
             TacticalTargets.HazardWorld hazardWorld, boolean safeFilter) {
@@ -1325,7 +1332,7 @@ public final class BukkitSenses {
                 continue;
             }
             Mob ally = (Mob) allyEnt;
-            if (!isListener(ally) || ally.getTarget() != null) {
+            if (!isListener(ally) || ally.getTarget() != null || isAlliedOrTamed(ally, sourcePlayer)) {
                 continue;
             }
             Location allyLoc = ally.getLocation();
@@ -1368,7 +1375,7 @@ public final class BukkitSenses {
             return;
         }
         LAST_DECOY_DROP_MS.put(player.getUniqueId(), now);
-        boolean fast = item.getVelocity().lengthSquared() >= 0.02;
+        boolean fast = item.getVelocity().lengthSquared() >= 0.008;
         String thrownId = itemId(item.getItemStack());
         TRACKED_DECOYS.put(item.getUniqueId(), new DecoyTrack(
                 item.getUniqueId(), player.getUniqueId(), thrownId, loc.clone(),
@@ -1384,12 +1391,12 @@ public final class BukkitSenses {
         if (!TRACKED_DECOYS.containsKey(track.itemUuid)) {
             return;
         }
-        if ((now - track.startedAtMs) > 6000L) {
+        if ((now - track.startedAtMs) > 12_000L) {
             TRACKED_DECOYS.remove(track.itemUuid);
             return;
         }
         Item found = null;
-        for (Entity entity : world.getNearbyEntities(track.lastLoc, 4.5, 4.5, 4.5)) {
+        for (Entity entity : world.getNearbyEntities(track.lastLoc, 6.0, 6.0, 6.0)) {
             if (entity instanceof Item && entity.getUniqueId().equals(track.itemUuid)) {
                 found = (Item) entity;
                 break;
@@ -1405,7 +1412,7 @@ public final class BukkitSenses {
         track.lastLoc = loc.clone();
         int age = ++track.ageTicks;
         if (!track.velocityConfirmed) {
-            if (found.getVelocity().lengthSquared() >= 0.02) {
+            if (found.getVelocity().lengthSquared() >= 0.008) {
                 track.velocityConfirmed = true;
             } else if (age >= 2) {
                 TRACKED_DECOYS.remove(track.itemUuid);
@@ -1441,7 +1448,7 @@ public final class BukkitSenses {
 
     /** Evaluates whether damage to {@code mob} came from an unseen sniper and schedules ambush reaction. */
     public static void onMobDamagedByPlayer(Mob mob, Player attacker, Entity damager) {
-        if (mob == null || attacker == null || !isListener(mob)) {
+        if (mob == null || attacker == null || !isListener(mob) || isAlliedOrTamed(mob, attacker)) {
             return;
         }
         if (isBypassed(attacker)) {
@@ -1550,7 +1557,9 @@ public final class BukkitSenses {
                 && (MobSenses.settings().darknessStealthEnabled() || MobSenses.settings().isFovActive())
                 && isListener(mob)) {
             Player player = (Player) target;
-            if (isBypassed(player) || (player.getGameMode() == GameMode.CREATIVE && !MobSenses.debug())) {
+            if (isBypassed(player)
+                    || (player.getGameMode() == GameMode.CREATIVE && !MobSenses.debug())
+                    || isAlliedOrTamed(mob, player)) {
                 return false;
             }
             World world = mob.getWorld();
@@ -1659,7 +1668,7 @@ public final class BukkitSenses {
             MobSenses.alerted().record(now);
             MobSenses.recordPlayerAlert(track.attackerId, StealthHudState.ALERT_SEARCHING, now);
             if (!plan.flee()) {
-                rallyHordeAround(world, found, goal.x(), goal.y(), goal.z(), plan.speed(),
+                rallyHordeAround(world, found, Bukkit.getPlayer(track.attackerId), goal.x(), goal.y(), goal.z(), plan.speed(),
                         true, now, hazardWorld, safeFilter);
             }
         }
@@ -1688,8 +1697,35 @@ public final class BukkitSenses {
         return true;
     }
 
+    private static boolean isAlliedOrTamed(Mob mob, Player player) {
+        if (mob == null) {
+            return false;
+        }
+        if (mob instanceof Tameable && ((Tameable) mob).isTamed()) {
+            return true;
+        }
+        if (player == null) {
+            return false;
+        }
+        try {
+            ScoreboardManager sm = Bukkit.getScoreboardManager();
+            if (sm != null) {
+                Scoreboard sb = sm.getMainScoreboard();
+                Team pTeam = sb.getEntryTeam(player.getName());
+                if (pTeam != null && pTeam.hasEntry(mob.getUniqueId().toString())) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static boolean isListener(Mob mob) {
         if (mob == null || !mob.isValid()) {
+            return false;
+        }
+        if (mob instanceof Tameable && ((Tameable) mob).isTamed()) {
             return false;
         }
         String type = mob.getType().name().toLowerCase(Locale.ROOT);
@@ -1710,6 +1746,9 @@ public final class BukkitSenses {
 
     private static boolean isScentTracker(Mob mob) {
         if (mob == null) {
+            return false;
+        }
+        if (mob instanceof Tameable && ((Tameable) mob).isTamed()) {
             return false;
         }
         String type = mob.getType().name().toLowerCase(Locale.ROOT);

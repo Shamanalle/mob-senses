@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Coalesces noise events per chunk within a server tick and dispatches them to nearby listeners within
@@ -30,7 +31,11 @@ public final class NoiseCoalescer {
     /** One coalesced noise in a chunk for the current tick. */
     @com.github.bsideup.jabel.Desugar
     public record CoalescedNoise(String world, int chunkX, int chunkZ, NoiseModel.Kind kind, String eventId,
-                                 double x, double y, double z, double range, int mergedCount) {
+                                 double x, double y, double z, double range, int mergedCount, UUID sourcePlayerId) {
+        public CoalescedNoise(String world, int chunkX, int chunkZ, NoiseModel.Kind kind, String eventId,
+                              double x, double y, double z, double range, int mergedCount) {
+            this(world, chunkX, chunkZ, kind, eventId, x, y, z, range, mergedCount, null);
+        }
     }
 
     /** Temporary loud sound source that masks quieter nearby noises (explosions, bells, note blocks, loud gunfire, loud vehicles). */
@@ -63,6 +68,12 @@ public final class NoiseCoalescer {
     @FunctionalInterface
     public interface CandidateFinder<M> {
         List<Candidate<M>> find(double x, double y, double z, double range);
+    }
+
+    /** Finds candidate listener mobs for a specific {@link CoalescedNoise} event (carrying {@code sourcePlayerId}). */
+    @FunctionalInterface
+    public interface NoiseCandidateFinder<M> {
+        List<Candidate<M>> find(CoalescedNoise noise);
     }
 
     private final int maxEventsPerTick;
@@ -112,6 +123,16 @@ public final class NoiseCoalescer {
      */
     public synchronized void record(String world, NoiseModel.Kind kind, String eventId,
                                     double x, double y, double z, double range) {
+        record(world, kind, eventId, x, y, z, range, null);
+    }
+
+    /**
+     * Records a noise in {@code world} at {@code (x, y, z)} with effective radius {@code range} and
+     * optional originating {@code sourcePlayerId}. Multiple noises in the same chunk in the same tick
+     * coalesce into one, keeping the loudest event and its source player.
+     */
+    public synchronized void record(String world, NoiseModel.Kind kind, String eventId,
+                                    double x, double y, double z, double range, UUID sourcePlayerId) {
         if (world == null || kind == null || !(range >= NoiseModel.MIN_AUDIBLE_RANGE)) {
             return;
         }
@@ -124,12 +145,14 @@ public final class NoiseCoalescer {
             if (chunks.size() >= MAX_QUEUED_CHUNKS) {
                 return;
             }
-            chunks.put(key, new CoalescedNoise(world, chunkX, chunkZ, kind, eventId, x, y, z, range, 1));
+            chunks.put(key, new CoalescedNoise(world, chunkX, chunkZ, kind, eventId, x, y, z, range, 1, sourcePlayerId));
         } else if (range > existing.range()) {
-            chunks.put(key, new CoalescedNoise(world, chunkX, chunkZ, kind, eventId, x, y, z, range, existing.mergedCount() + 1));
+            chunks.put(key, new CoalescedNoise(world, chunkX, chunkZ, kind, eventId, x, y, z, range,
+                    existing.mergedCount() + 1, sourcePlayerId));
         } else {
             chunks.put(key, new CoalescedNoise(world, chunkX, chunkZ, existing.kind(), existing.eventId(),
-                    existing.x(), existing.y(), existing.z(), existing.range(), existing.mergedCount() + 1));
+                    existing.x(), existing.y(), existing.z(), existing.range(),
+                    existing.mergedCount() + 1, existing.sourcePlayerId()));
         }
     }
 
@@ -283,6 +306,14 @@ public final class NoiseCoalescer {
      * heard a noise.
      */
     public <M> List<Alerted<M>> dispatchWorld(String world, CandidateFinder<M> finder, WallTracer tracer) {
+        return dispatchWorld(world, (NoiseCandidateFinder<M>) noise -> finder.find(noise.x(), noise.y(), noise.z(), noise.range()), tracer);
+    }
+
+    /**
+     * Processes the coalesced noises of {@code world} for one tick using a noise-aware candidate finder
+     * that receives full {@link CoalescedNoise} metadata including {@code sourcePlayerId}.
+     */
+    public <M> List<Alerted<M>> dispatchWorld(String world, NoiseCandidateFinder<M> finder, WallTracer tracer) {
         List<CoalescedNoise> events = drainWorld(world);
         if (events.isEmpty()) {
             return Collections.emptyList();
@@ -294,6 +325,14 @@ public final class NoiseCoalescer {
      * Runs the budget-limited listener selection and wall occlusion checks for a list of coalesced noises.
      */
     public <M> List<Alerted<M>> dispatchEvents(List<CoalescedNoise> events, CandidateFinder<M> finder, WallTracer tracer) {
+        return dispatchEvents(events, (NoiseCandidateFinder<M>) noise -> finder.find(noise.x(), noise.y(), noise.z(), noise.range()), tracer);
+    }
+
+    /**
+     * Runs the budget-limited listener selection and wall occlusion checks for a list of coalesced noises
+     * using a noise-aware candidate finder.
+     */
+    public <M> List<Alerted<M>> dispatchEvents(List<CoalescedNoise> events, NoiseCandidateFinder<M> finder, WallTracer tracer) {
         if (events.isEmpty()) {
             return Collections.emptyList();
         }
@@ -311,7 +350,7 @@ public final class NoiseCoalescer {
 
             double range = noise.range();
             double rangeSq = range * range;
-            List<Candidate<M>> raw = finder.find(noise.x(), noise.y(), noise.z(), range);
+            List<Candidate<M>> raw = finder.find(noise);
             if (raw == null || raw.isEmpty()) {
                 continue;
             }
