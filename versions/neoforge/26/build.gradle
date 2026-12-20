@@ -1,10 +1,10 @@
 plugins {
-    id 'net.neoforged.moddev' version '2.0.147'
+    id 'net.neoforged.moddev' version '2.0.151'
     id 'java'
 }
 
 ext {
-    bandTarget = "mc26.x"
+    bandTarget = "mc26.1-26.3"
     neoforgeVersion = project.nf26_neoforge
 }
 

@@ -879,7 +879,7 @@ public abstract class SettingsScreen extends BaseScreen {
         for (ScrollRow row : scrollRows) {
             int drawY = row.baseY - scrollY;
             Mc.setY(row.widget, drawY);
-            row.widget.visible = drawY >= bodyTop && (drawY + row.widget.getHeight()) <= bodyBottom;
+            Mc.setVisible(row.widget, drawY >= bodyTop && (drawY + row.widget.getHeight()) <= bodyBottom);
         }
     }
 

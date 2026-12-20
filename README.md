@@ -6,7 +6,7 @@
 
 <p align="center">
 <a href="https://github.com/Shamanalle/mob-senses/releases"><img src="https://img.shields.io/github/v/release/Shamanalle/mob-senses?include_prereleases&logo=github&color=brightgreen" alt="Release"></a>
-<a href="#versions-and-files"><img src="https://img.shields.io/badge/Minecraft-1.16.5%20%E2%80%93%2026.3-blue.svg" alt="Minecraft 1.16.5 – 26.3"></a>
+<a href="#versions-and-files"><img src="https://img.shields.io/badge/Minecraft-1.16.5%20%E2%80%93%2026.4.1-blue.svg" alt="Minecraft 1.16.5 – 26.4.1"></a>
 <a href="#versions-and-files"><img src="https://img.shields.io/badge/loaders-Fabric%20%C2%B7%20Quilt%20%C2%B7%20Forge%20%C2%B7%20NeoForge%20%C2%B7%20Paper%20%C2%B7%20Folia-6d4aff.svg" alt="Loaders"></a>
 <a href="https://github.com/Shamanalle/mob-senses/actions/workflows/ingame.yml"><img src="https://img.shields.io/badge/in--game_tests-passing-brightgreen.svg" alt="In-game tests"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
@@ -28,7 +28,7 @@ Hostile mobs in vanilla notice you only within a fixed radius. With **Mob Senses
 - **Light, flashlights, darkness stealth, optional mob FOV & blood scent.** A torch, lantern, or active flashlight/headlamp (**Flashier Flashlights** + Curios, TaCZ weapon lights, and other flashlight mods) makes you visible from afar (`+50%`) and casts a beam in the dark; darkness, sneaking, crawling (TaCZ, vanilla 1-block tunnels, *Crawl*, *GoProne*, *ParCool*, *Personality*) and invisibility potions hide you and drop distant pursuit, and an optional directional **Field of View (`sight_fov_enabled`)** lets you sneak into a mob's blind spot behind its back. A badly wounded player (at or below half health) leaves a blood trail with crimson droplets that zombies and spiders follow — with zero dummy entities spawned in the world.
 - **Stealth HUD & sleek 2-tab GUI.** Players with the client mod get a customizable Stealth & Noise HUD and a 2-tab dark-slate settings screen (*Stealth HUD* with live interactive preview + *Senses & World*), synced automatically with modded and Paper/Folia servers — while **vanilla clients join with nothing installed**.
 
-**A next-generation alternative to Zombie Awareness** — built with real wall occlusion, firearm and suppressor acoustics, **Simple Voice Chat** detection, darkness stealth, a client Stealth HUD & 2-tab GUI, and **zero library dependencies** (no CoroUtil needed) in three universal files covering **Minecraft 1.16.5 – 26.3** across **Fabric, Quilt, Forge, NeoForge, Paper and Folia**.
+**A next-generation alternative to Zombie Awareness** — built with real wall occlusion, firearm and suppressor acoustics, **Simple Voice Chat** detection, darkness stealth, a client Stealth HUD & 2-tab GUI, and **zero library dependencies** (no CoroUtil needed) in three universal files covering **Minecraft 1.16.5 – 26.4.1** across **Fabric, Quilt, Forge, NeoForge, Paper and Folia**.
 
 <p align="center"><img src="docs/images/store-demo.gif" width="840" alt="Mob Senses — hearing, gunshots, voice chat, light and blood trails"></p>
 
@@ -48,7 +48,7 @@ Hostile mobs in vanilla notice you only within a fixed radius. With **Mob Senses
 
 ## Quick start
 
-**Which file:** One universal `.jar` covers Fabric and Quilt (`1.16.5 – 26.3`), one universal `.jar` covers Forge (`1.16.5 – 26.3`) and NeoForge (`1.20.1 – 26.3`), and one universal plugin `.jar` covers Paper, Purpur, Folia, Spigot and Bukkit (`1.16.5 – 26.3`). Exact file names and Java versions are in [Versions and files](#versions-and-files).
+**Which file:** One universal `.jar` covers Fabric and Quilt (`1.16.5 – 26.4.1`), one universal `.jar` covers Forge (`1.16.5 – 26.4.1`) and NeoForge (`1.20.1 – 26.4.1`), and one universal plugin `.jar` covers Paper, Purpur, Folia, Spigot and Bukkit (`1.16.5 – 26.4.1`). Exact file names and Java versions are in [Versions and files](#versions-and-files).
 
 **Server**
 1. Fabric, Quilt, Forge or NeoForge: put the mod's `.jar` into `mods/` (on Fabric and Quilt also install [Fabric API](https://modrinth.com/mod/fabric-api)). Paper, Purpur, Folia or Spigot: put `mob-senses-bukkit-*.jar` into `plugins/`.
@@ -132,11 +132,11 @@ Available in the universal Fabric/Quilt and Forge/NeoForge mods and as a standal
 
 | Loader | Minecraft | File | Java | Notes |
 |---|---|---|---|---|
-| **Fabric / Quilt** | `1.16.5 – 26.3` | `mob-senses-fabric-…+mc1.16.5-26.x.jar` | 8+ (matches Minecraft) | Requires [Fabric API](https://modrinth.com/mod/fabric-api); [Mod Menu](https://modrinth.com/mod/modmenu) optional |
-| **Forge / NeoForge** | Forge `1.16.5 – 26.3`, NeoForge `1.20.1 – 26.3` | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` | 8+ (matches Minecraft) | Single universal jar for both Forge and NeoForge |
-| **Paper / Purpur / Folia / Spigot / Bukkit** | `1.16.5 – 26.3` | `mob-senses-bukkit-….jar` | 8+ (17+ on 1.18+) | Server plugin (`folia-supported: true`); vanilla clients need nothing |
+| **Fabric / Quilt** | `1.16.5 – 26.4.1` | `mob-senses-fabric-…+mc1.16.5-26.x.jar` | 8+ (matches Minecraft) | Requires [Fabric API](https://modrinth.com/mod/fabric-api); [Mod Menu](https://modrinth.com/mod/modmenu) optional |
+| **Forge / NeoForge** | Forge `1.16.5 – 26.4.1`, NeoForge `1.20.1 – 26.4.1` | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` | 8+ (matches Minecraft) | Single universal jar for both Forge and NeoForge |
+| **Paper / Purpur / Folia / Spigot / Bukkit** | `1.16.5 – 26.4.1` | `mob-senses-bukkit-….jar` | 8+ (17+ on 1.18+) | Server plugin (`folia-supported: true`); vanilla clients need nothing |
 
-- **Three universal files in total.** Each `.jar` bundles native adapter builds across the entire `1.16.5 – 26.3` span and selects the exact build for your running Minecraft version at startup.
+- **Three universal files in total.** Each `.jar` bundles native adapter builds across the entire `1.16.5 – 26.4.1` span and selects the exact build for your running Minecraft version at startup.
 - **Pre-1.20 parity:** `1.16.5`, `1.17.1`, `1.18.2`, `1.19.2` and `1.19.4` get the same v1.9.1 features on Fabric, Quilt, Forge and Paper (Forge itself skipped `1.20.5` and `1.21.2`; NeoForge `1.20.1` loads the universal Forge/NeoForge file automatically).
 - **Java version:** whatever your Minecraft version already runs on (`8` for `1.16.5`, `16` for `1.17.1`, `17` for `1.18 – 1.20.4`, `21` for `1.20.5 – 1.21.11`, `25` for `26.x`).
 
@@ -261,7 +261,7 @@ Configuration files are written with bilingual comments on first start and re-re
 | **Flashlights, darkness stealth & sight** | Held torches & flashlights (**Flashier Flashlights**, **Curios**, TaCZ weapon lights) cast beams in darkness; sneaking in darkness, armored hulls, or invisibility hides you | Surface light lures only; no flashlight beams or darkness stealth |
 | **Blood trails & server TPS** | Zero dummy entities spawned in the world; fast in-memory scent trails with crimson blood droplets | Spawns invisible marker entities in the world |
 | **Client HUD & settings GUI** | Tactical HUD, sleek 2-tab dark-slate GUI with live preview, client-server sync & clickable `/mobsenses` | Config file / basic options only; no client Stealth HUD |
-| **Dependencies & platforms** | **Zero dependencies** (no CoroUtil) · **1 universal jar** per loader across **1.16.5 – 26.3** (Fabric, Quilt, Forge, NeoForge, Paper, Folia) | Requires **CoroUtil** · Separate jars per version/loader · No Paper/Folia |
+| **Dependencies & platforms** | **Zero dependencies** (no CoroUtil) · **1 universal jar** per loader across **1.16.5 – 26.4.1** (Fabric, Quilt, Forge, NeoForge, Paper, Folia) | Requires **CoroUtil** · Separate jars per version/loader · No Paper/Folia |
 
 ## Questions and problems
 

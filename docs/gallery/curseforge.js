@@ -17,21 +17,21 @@ const headings = {
   senses: { title: "How mobs sense you", text: "Sound waves through walls, firearms & suppressors, voice chat, torchlight and blood scent.", accent: "#f5b841" },
   players: { title: "For players", text: "Tactical Stealth HUD, sleek 2-tab settings GUI, keybind and /mshud on any server.", accent: "#3fd0e6" },
   servers: { title: "For servers", text: "Presets, per-world balance, fair-play HUD lock, clickable /mobsenses and live OP sync.", accent: "#58d68d" },
-  files: { title: "Which file do I need?", text: "One universal file per loader for Minecraft 1.16.5 – 26.3.", accent: "#a98bff" },
+  files: { title: "Which file do I need?", text: "One universal file per loader for Minecraft 1.16.5 – 26.4.1.", accent: "#a98bff" },
   // The plugin's page (docs/curseforge-plugin.html)
   "plugin-senses": { title: "How mobs sense players", text: "Footsteps, blocks, voice chat, torchlight and blood trails — vanilla clients need nothing.", accent: "#f5b841" },
   "plugin-admin": { title: "Tools for admins", text: "Presets, per-world settings, clickable /mobsenses, staff bypass and live client sync.", accent: "#58d68d" },
-  "plugin-install": { title: "Install", text: "One universal jar for Paper, Purpur, Folia and Spigot 1.16.5 – 26.3.", accent: "#a98bff" },
+  "plugin-install": { title: "Install", text: "One universal jar for Paper, Purpur, Folia and Spigot 1.16.5 – 26.4.1.", accent: "#a98bff" },
 };
 const facts = [
   "Install on|server, client or both",
   "Loaders|Fabric · Quilt · Forge · NeoForge · Paper",
-  "Minecraft|1.16.5 – 26.3",
+  "Minecraft|1.16.5 – 26.4.1",
 ];
 const pluginFacts = [
   "Players need|nothing (vanilla clients join)",
   "Servers|Paper · Purpur · Folia · Spigot",
-  "Minecraft|1.16.5 – 26.3",
+  "Minecraft|1.16.5 – 26.4.1",
 ];
 // The plugin's cover, in the gallery's size for its CurseForge gallery and as an 840 px copy
 const pluginCover = {
@@ -40,7 +40,7 @@ const pluginCover = {
   text: "Mobs hear steps, blocks & Simple Voice Chat through walls, spot torchlight vs darkness, and track blood trails on Paper, Purpur & Folia.",
   chips: ["No client mods needed", "Wall occlusion", "Simple Voice Chat", "Torchlight & darkness", "Blood trails", "Per-world presets", "Clickable /mobsenses", "Fair-play HUD lock", "Folia ready"],
   shot: "docs/images/ui-server.png",
-  loaders: "<b>Paper · Purpur · Folia · Spigot</b> &nbsp; Minecraft 1.16.5 – 26.3 &nbsp; Players need nothing",
+  loaders: "<b>Paper · Purpur · Folia · Spigot</b> &nbsp; Minecraft 1.16.5 – 26.4.1 &nbsp; Players need nothing",
 };
 const copies = {
   cover: "docs/images/gallery/cover.png",

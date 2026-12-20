@@ -1,10 +1,10 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.18.2'
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
     id 'java'
 }
 
 ext {
-    bandTarget = "mc26.x"
+    bandTarget = "mc26.1-26.3"
     mcVersion = project.forge26_minecraft
     forgeVersion = project.forge26_version
     unobfuscated = true

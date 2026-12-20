@@ -24,6 +24,21 @@ class BandTableTest {
         assertTrue(BandTable.matches("[20.4.80-beta,)", "20.4.80-beta"));
         assertTrue(BandTable.matches("[20.4.80-beta,)", "20.4.251"));
         assertFalse(BandTable.matches("[21.11,)", "21.10.64"));
+
+        // Minecraft 26.1-26.3 vs 26.4+ split
+        assertTrue(BandTable.matches("[26.1,26.4)", "26.1"));
+        assertTrue(BandTable.matches("[26.1,26.4)", "26.3"));
+        assertFalse(BandTable.matches("[26.1,26.4)", "26.4"));
+        assertFalse(BandTable.matches("[26.1,26.4)", "26.4.1"));
+        assertFalse(BandTable.matches("[26.4,27)", "26.3"));
+        assertTrue(BandTable.matches("[26.4,27)", "26.4"));
+        assertTrue(BandTable.matches("[26.4,27)", "26.4.1"));
+        assertTrue(BandTable.matches("[26.4,)", "26.4.0.0-beta"));
+        assertTrue(BandTable.matches("[26.4,)", "26.4.1.3-beta"));
+        assertFalse(BandTable.matches("[26.4,)", "26.3.0.95"));
+        assertTrue(BandTable.matches("[67,)", "67.0.0"));
+        assertTrue(BandTable.matches("[67,)", "68.0.1"));
+        assertFalse(BandTable.matches("[67,)", "66.0.13"));
     }
 
     @Test

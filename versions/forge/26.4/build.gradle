@@ -1,0 +1,22 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+    id 'java'
+}
+
+ext {
+    bandTarget = "mc26.4.x"
+    mcVersion = project.forge26_4_minecraft
+    forgeVersion = project.forge26_4_version
+    eventbusVersion = '7.0.6'
+    unobfuscated = true
+}
+
+apply from: "${rootDir}/gradle/forge-band.gradle"
+
+useShared([
+        'shared/forge-bus7',
+        'shared/forge-net-1.21.11',
+        'shared/mc-26.4',
+        'shared/mc-26',
+        'shared/mc-all',
+])

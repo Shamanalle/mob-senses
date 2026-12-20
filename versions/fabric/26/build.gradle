@@ -1,5 +1,5 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.18.2'
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
     id 'java'
 }
 
@@ -7,7 +7,7 @@ evaluationDependsOn(':common')
 apply from: "${rootDir}/gradle/shared-sources.gradle"
 
 // Minecraft 26.1 - 26.3 (compiled against 26.3, unobfuscated: no remapping)
-def target = "mc26.x"
+def target = "mc26.1-26.3"
 version = "${project.mod_version}+${target}"
 
 base {

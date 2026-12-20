@@ -6,7 +6,7 @@
 
 <p align="center">
 <a href="https://github.com/Shamanalle/mob-senses/releases"><img src="https://img.shields.io/github/v/release/Shamanalle/mob-senses?include_prereleases&logo=github&color=brightgreen" alt="Релиз"></a>
-<a href="#версии-и-файлы"><img src="https://img.shields.io/badge/Minecraft-1.16.5%20%E2%80%93%2026.3-blue.svg" alt="Minecraft 1.16.5 – 26.3"></a>
+<a href="#версии-и-файлы"><img src="https://img.shields.io/badge/Minecraft-1.16.5%20%E2%80%93%2026.4.1-blue.svg" alt="Minecraft 1.16.5 – 26.4.1"></a>
 <a href="#версии-и-файлы"><img src="https://img.shields.io/badge/loaders-Fabric%20%C2%B7%20Quilt%20%C2%B7%20Forge%20%C2%B7%20NeoForge%20%C2%B7%20Paper%20%C2%B7%20Folia-6d4aff.svg" alt="Загрузчики"></a>
 <a href="https://github.com/Shamanalle/mob-senses/actions/workflows/ingame.yml"><img src="https://img.shields.io/badge/in--game_tests-passing-brightgreen.svg" alt="Проверки в игре"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="Лицензия: MIT"></a>
@@ -28,7 +28,7 @@
 - **Свет, фонарики, темнота, опциональный угол зрения (FOV) и запах крови.** Факел, фонарь или включённый фонарик/налобник (**Flashier Flashlights** + Curios, подствольные фонари TaCZ и другие моды на фонарики) делает вас заметным издалека (`+50%`) и создаёт луч в темноте; темнота, присед, ползание (TaCZ, ванильные тоннели в 1 блок, *Crawl*, *GoProne*, *ParCool*, *Personality*) и зелье невидимости прячут и сбрасывают далёкую погоню, а опциональный конус **угла зрения мобов (`sight_fov_enabled`)** создаёт слепую зону за спиной врагов. Тяжело раненный игрок (`≤ 50%` здоровья) оставляет след с каплями крови на земле, по которому идут зомби и пауки — без спавна лишних сущностей в мире.
 - **Stealth HUD и лаконичное 2-вкладочное GUI.** У игроков с клиентским модом есть настраиваемый HUD скрытности и 2-вкладочный экран настроек (*Stealth HUD* с живым интерактивным предпросмотром + *Senses & World*), автоматически синхронизирующийся с модовыми серверами и Paper/Folia — при этом **ванильные клиенты заходят без каких-либо модов**.
 
-**Продвинутая замена Zombie Awareness нового поколения** — с честным просчётом стен и материалов, акустикой огнестрельного оружия и глушителей, реакцией на голос в **Simple Voice Chat**, скрытностью в темноте, клиентским **Stealth HUD** и **2-вкладочным GUI**, и **без библиотек-зависимостей** (не нужен CoroUtil) в трёх универсальных файлах для **Minecraft 1.16.5 – 26.3** на **Fabric, Quilt, Forge, NeoForge, Paper и Folia**.
+**Продвинутая замена Zombie Awareness нового поколения** — с честным просчётом стен и материалов, акустикой огнестрельного оружия и глушителей, реакцией на голос в **Simple Voice Chat**, скрытностью в темноте, клиентским **Stealth HUD** и **2-вкладочным GUI**, и **без библиотек-зависимостей** (не нужен CoroUtil) в трёх универсальных файлах для **Minecraft 1.16.5 – 26.4.1** на **Fabric, Quilt, Forge, NeoForge, Paper и Folia**.
 
 <p align="center"><img src="docs/images/store-demo.gif" width="840" alt="Mob Senses — слух, выстрелы, голосовой чат, свет и след крови"></p>
 
@@ -48,7 +48,7 @@
 
 ## Быстрый старт
 
-**Какой файл выбрать:** один универсальный `.jar` подходит для Fabric и Quilt (`1.16.5 – 26.3`), один универсальный `.jar` — для Forge (`1.16.5 – 26.3`) и NeoForge (`1.20.1 – 26.3`), и один универсальный плагин `.jar` — для Paper, Purpur, Folia, Spigot и Bukkit (`1.16.5 – 26.3`). Точные имена файлов и версии Java приведены в разделе [Версии и файлы](#версии-и-файлы).
+**Какой файл выбрать:** один универсальный `.jar` подходит для Fabric и Quilt (`1.16.5 – 26.4.1`), один универсальный `.jar` — для Forge (`1.16.5 – 26.4.1`) и NeoForge (`1.20.1 – 26.4.1`), и один универсальный плагин `.jar` — для Paper, Purpur, Folia, Spigot и Bukkit (`1.16.5 – 26.4.1`). Точные имена файлов и версии Java приведены в разделе [Версии и файлы](#версии-и-файлы).
 
 **Сервер**
 1. Fabric, Quilt, Forge или NeoForge: положите `.jar` мода в `mods/` (на Fabric и Quilt также нужен [Fabric API](https://modrinth.com/mod/fabric-api)). Paper, Purpur, Folia или Spigot: положите `mob-senses-bukkit-*.jar` в `plugins/`.
@@ -132,11 +132,11 @@
 
 | Загрузчик | Minecraft | Файл | Java | Примечание |
 |---|---|---|---|---|
-| **Fabric / Quilt** | `1.16.5 – 26.3` | `mob-senses-fabric-…+mc1.16.5-26.x.jar` | 8+ (как у Minecraft) | Нужен [Fabric API](https://modrinth.com/mod/fabric-api); [Mod Menu](https://modrinth.com/mod/modmenu) по желанию |
-| **Forge / NeoForge** | Forge `1.16.5 – 26.3`, NeoForge `1.20.1 – 26.3` | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` | 8+ (как у Minecraft) | Один универсальный файл и для Forge, и для NeoForge |
-| **Paper / Purpur / Folia / Spigot / Bukkit** | `1.16.5 – 26.3` | `mob-senses-bukkit-….jar` | 8+ (17+ на 1.18+) | Серверный плагин (`folia-supported: true`); клиентам моды не нужны |
+| **Fabric / Quilt** | `1.16.5 – 26.4.1` | `mob-senses-fabric-…+mc1.16.5-26.x.jar` | 8+ (как у Minecraft) | Нужен [Fabric API](https://modrinth.com/mod/fabric-api); [Mod Menu](https://modrinth.com/mod/modmenu) по желанию |
+| **Forge / NeoForge** | Forge `1.16.5 – 26.4.1`, NeoForge `1.20.1 – 26.4.1` | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` | 8+ (как у Minecraft) | Один универсальный файл и для Forge, и для NeoForge |
+| **Paper / Purpur / Folia / Spigot / Bukkit** | `1.16.5 – 26.4.1` | `mob-senses-bukkit-….jar` | 8+ (17+ на 1.18+) | Серверный плагин (`folia-supported: true`); клиентам моды не нужны |
 
-- **Всего три универсальных файла.** Каждый `.jar` содержит нативные сборки под весь диапазон `1.16.5 – 26.3` и сам выбирает нужную при запуске игры.
+- **Всего три универсальных файла.** Каждый `.jar` содержит нативные сборки под весь диапазон `1.16.5 – 26.4.1` и сам выбирает нужную при запуске игры.
 - **Полное равенство старых версий:** `1.16.5`, `1.17.1`, `1.18.2`, `1.19.2` и `1.19.4` поддерживают все возможности v1.9.1 на Fabric, Quilt, Forge и Paper (сам Forge пропускал `1.20.5` и `1.21.2`; NeoForge `1.20.1` загружает общий файл Forge/NeoForge автоматически).
 - **Версия Java:** та, на которой работает ваша версия Minecraft (`8` для `1.16.5`, `16` для `1.17.1`, `17` для `1.18 – 1.20.4`, `21` для `1.20.5 – 1.21.11`, `25` для `26.x`).
 
@@ -261,7 +261,7 @@
 | **Фонарики, темнота и зрение** | Факелы и фонарики (**Flashier Flashlights**, **Curios**, подствольные фонари TaCZ) дают луч в темноте; присед в темноте, бронекабина или невидимость прячут вас | Только приманка на свет; нет лучей фонариков и скрытности в темноте |
 | **След крови и нагрузка на сервер (TPS)** | Не спавнит лишних сущностей в мире; быстрый расчёт следа в памяти и капли крови на земле | Спавнит невидимые сущности-маркеры в мире |
 | **Клиентский HUD и меню настроек** | Тактический HUD, лаконичное 2-вкладочное GUI с предпросмотром, синхронизация с сервером и кликабельный `/mobsenses` | Только конфиг / базовые настройки; нет Stealth HUD |
-| **Зависимости и платформы** | **Без библиотек** (не нужен CoroUtil) · **1 универсальный jar** на загрузчик для **1.16.5 – 26.3** (Fabric, Quilt, Forge, NeoForge, Paper, Folia) | Требует **CoroUtil** · Отдельные файлы под версии · Нет Paper/Folia |
+| **Зависимости и платформы** | **Без библиотек** (не нужен CoroUtil) · **1 универсальный jar** на загрузчик для **1.16.5 – 26.4.1** (Fabric, Quilt, Forge, NeoForge, Paper, Folia) | Требует **CoroUtil** · Отдельные файлы под версии · Нет Paper/Folia |
 
 ## Вопросы и проблемы
 

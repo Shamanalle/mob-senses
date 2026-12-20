@@ -1,0 +1,18 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.151'
+    id 'java'
+}
+
+ext {
+    bandTarget = "mc26.4.x"
+    neoforgeVersion = project.nf26_4_neoforge
+}
+
+apply from: "${rootDir}/gradle/neoforge-band.gradle"
+
+useShared([
+        'shared/neoforge',
+        'shared/mc-26.4',
+        'shared/mc-26',
+        'shared/mc-all',
+])

@@ -55,16 +55,16 @@ Install it on the server, on your client, or on both. **Vanilla clients can join
 | **Flashlights, darkness stealth & sight** | Held torches & flashlights (**Flashier Flashlights**, **Curios**, TaCZ weapon lights) cast beams in darkness; sneaking in darkness, armored hulls, or invisibility drops distant pursuit | Surface light lures only; no flashlight beams or darkness stealth |
 | **Blood trails & server TPS** | Zero dummy entities; wall-occluded in-memory trails with crimson blood droplets & boss exclusion | Spawns invisible marker entities in the world |
 | **Client HUD & settings GUI** | Tactical HUD, sleek 2-tab dark-slate GUI with live preview, client-server sync & clickable `/mobsenses` | Config file / basic options only; no client Stealth HUD |
-| **Dependencies & platforms** | **Zero dependencies** (no CoroUtil) · **1 universal jar** per loader across **1.16.5 – 26.3** + Paper/Folia | Requires **CoroUtil** · Separate jars per version · No Paper/Folia |
+| **Dependencies & platforms** | **Zero dependencies** (no CoroUtil) · **1 universal jar** per loader across **1.16.5 – 26.4.1** + Paper/Folia | Requires **CoroUtil** · Separate jars per version · No Paper/Folia |
 
 ## Which file do I need?
 
 | You play on | Minecraft | File |
 |---|---|---|
-| **Fabric, Quilt** | 1.16.5 – 26.3 | `mob-senses-fabric-…+mc1.16.5-26.x.jar`, needs [Fabric API](https://modrinth.com/mod/fabric-api) |
-| **Forge** | 1.16.5 – 26.3 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` |
-| **NeoForge** | 1.20.1 – 26.3 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar`, the same file |
-| **Paper, Purpur, Folia, Spigot** | 1.16.5 – 26.3 | `mob-senses-bukkit-….jar`, server plugin |
+| **Fabric, Quilt** | 1.16.5 – 26.4.1 | `mob-senses-fabric-…+mc1.16.5-26.x.jar`, needs [Fabric API](https://modrinth.com/mod/fabric-api) |
+| **Forge** | 1.16.5 – 26.4.1 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` |
+| **NeoForge** | 1.20.1 – 26.4.1 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar`, the same file |
+| **Paper, Purpur, Folia, Spigot** | 1.16.5 – 26.4.1 | `mob-senses-bukkit-….jar`, server plugin |
 
 Before 1.20 the mod covers 1.16.5, 1.17.1, 1.18.2, 1.19.2 and 1.19.4 (Forge itself has no 1.20.5 and 1.21.2). Free to include in any modpack.
 
@@ -96,10 +96,10 @@ Before 1.20 the mod covers 1.16.5, 1.17.1, 1.18.2, 1.19.2 and 1.19.4 (Forge itse
 
 | Вы играете на | Minecraft | Файл |
 |---|---|---|
-| **Fabric, Quilt** | 1.16.5 – 26.3 | `mob-senses-fabric-…+mc1.16.5-26.x.jar`, нужен [Fabric API](https://modrinth.com/mod/fabric-api) |
-| **Forge** | 1.16.5 – 26.3 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` |
-| **NeoForge** | 1.20.1 – 26.3 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar`, тот же файл |
-| **Paper, Purpur, Folia, Spigot** | 1.16.5 – 26.3 | `mob-senses-bukkit-….jar`, серверный плагин |
+| **Fabric, Quilt** | 1.16.5 – 26.4.1 | `mob-senses-fabric-…+mc1.16.5-26.x.jar`, нужен [Fabric API](https://modrinth.com/mod/fabric-api) |
+| **Forge** | 1.16.5 – 26.4.1 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar` |
+| **NeoForge** | 1.20.1 – 26.4.1 | `mob-senses-forge-neoforge-…+mc1.16.5-26.x.jar`, тот же файл |
+| **Paper, Purpur, Folia, Spigot** | 1.16.5 – 26.4.1 | `mob-senses-bukkit-….jar`, серверный плагин |
 
 **[Все настройки, команды и права →](https://github.com/Shamanalle/mob-senses/blob/main/README.ru.md)** · [Список изменений](https://github.com/Shamanalle/mob-senses/blob/main/CHANGELOG.md) · [Вопросы и проблемы](https://github.com/Shamanalle/mob-senses/blob/main/README.ru.md#вопросы-и-проблемы) · [Сообщить об ошибке](https://github.com/Shamanalle/mob-senses/issues)
 

@@ -1,4 +1,4 @@
-A survival, horror and stealth plugin for **Paper, Purpur, Folia and Spigot** (Minecraft 1.16.5 – 26.3) that gives hostile mobs real senses: **mobs hear footsteps, blocks, combat and [Simple Voice Chat](https://hangar.papermc.io/henkelmax/SimpleVoiceChat) through walls, spot held torchlight vs darkness, and track wounded players' blood trails.**
+A survival, horror and stealth plugin for **Paper, Purpur, Folia and Spigot** (Minecraft 1.16.5 – 26.4.1) that gives hostile mobs real senses: **mobs hear footsteps, blocks, combat and [Simple Voice Chat](https://hangar.papermc.io/henkelmax/SimpleVoiceChat) through walls, spot held torchlight vs darkness, and track wounded players' blood trails.**
 
 Players **need nothing installed** — vanilla clients join out of the box, and every sense runs on the server. Players who also install the optional [Mob Senses client mod](https://github.com/Shamanalle/mob-senses/releases) get the Tactical Stealth HUD (with live `[?]`/`[!]` mob alert badges) and sleek 2-tab settings screen synced live with your server.
 
@@ -24,7 +24,7 @@ Players **need nothing installed** — vanilla clients join out of the box, and 
 1. Put `mob-senses-bukkit-*.jar` into `plugins/`. [Simple Voice Chat](https://hangar.papermc.io/henkelmax/SimpleVoiceChat) is optional and detected automatically.
 2. Start the server. Settings live in `plugins/MobSenses/mobsenses-server.properties` (re-read automatically on save) and can all be changed live with `/mobsenses`.
 
-- **Platforms:** Paper, Purpur, **Folia** (`folia-supported: true`), Spigot, Bukkit — one universal jar for **Minecraft 1.16.5 – 26.3** (Java 8+ on 1.16.5, Java 17+ on 1.18+).
+- **Platforms:** Paper, Purpur, **Folia** (`folia-supported: true`), Spigot, Bukkit — one universal jar for **Minecraft 1.16.5 – 26.4.1** (Java 8+ on 1.16.5, Java 17+ on 1.18+).
 - **Permissions:** `mobsenses.admin` (server administration, granted to operators by default) and `mobsenses.bypass` (mobs ignore extra noise, held torchlight and scent for this player; off by default).
 
 **[All settings, commands and permissions →](https://github.com/Shamanalle/mob-senses#readme)** · [Changelog](https://github.com/Shamanalle/mob-senses/blob/main/CHANGELOG.md) · [Questions and problems](https://github.com/Shamanalle/mob-senses#questions-and-problems) · [Report a bug](https://github.com/Shamanalle/mob-senses/issues)
@@ -34,7 +34,7 @@ Players **need nothing installed** — vanilla clients join out of the box, and 
 <details>
 <summary><b>🇷🇺 Русский</b></summary>
 
-Серверный плагин про выживание, хоррор и скрытность для **Paper, Purpur, Folia и Spigot** (Minecraft 1.16.5 – 26.3): **враждебные мобы слышат шаги, блоки, бой и [Simple Voice Chat](https://hangar.papermc.io/henkelmax/SimpleVoiceChat) сквозь стены, замечают свет факела в руке, теряют след в темноте и идут по кровавому следу раненых игроков.**
+Серверный плагин про выживание, хоррор и скрытность для **Paper, Purpur, Folia и Spigot** (Minecraft 1.16.5 – 26.4.1): **враждебные мобы слышат шаги, блоки, бой и [Simple Voice Chat](https://hangar.papermc.io/henkelmax/SimpleVoiceChat) сквозь стены, замечают свет факела в руке, теряют след в темноте и идут по кровавому следу раненых игроков.**
 
 Игрокам **не нужно ничего устанавливать** — подходят обычные ванильные клиенты. А тем, кто поставит опциональный клиентский мод Mob Senses, добавятся тактический Stealth HUD и лаконичное 2-вкладочное меню настроек с живой синхронизацией от сервера.
 

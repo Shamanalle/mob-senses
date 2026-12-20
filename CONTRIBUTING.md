@@ -16,7 +16,7 @@ git clone https://github.com/Shamanalle/mob-senses.git
 cd mob-senses
 ./gradlew :common:test :packaging:test   # fast: the shared logic, translations, jar merging
 ./gradlew build                          # every target; the three release files in build/libs/
-./gradlew :fabric-1.21:runServer         # or :fabric-26: a dev server with the mod
+./gradlew :fabric-1.21:runServer         # or :fabric-26.4: a dev server with the mod
 ./gradlew :bukkit:build                  # the Paper / Purpur / Folia / Spigot plugin only
 ```
 
@@ -27,9 +27,9 @@ cd mob-senses
 | `common/` | every jar (Java 17 syntax, Java 8 API, no Minecraft classes) | the senses' logic, settings and presets (`ServerSettings`, `Preset`), `/mobsenses` (`AdminCommands`), server texts (`ServerText`), **translations and icon** |
 | `common-j8/` | the universal jars and the plugin | the sources of `common/`, compiled to Java 8 bytecode with Jabel |
 | `shared/mc-all/` | every Fabric, Forge and NeoForge module | `/mobsenses` on Brigadier (`MobSensesCommand`), client `/mshud` (`ClientHudCommand`), hearing/sight/scent dispatch (`ServerHearing`), wall occlusion (`BlockAcoustics`), investigation AI goal (`InvestigateGoal`), stealth HUD (`StealthHudOverlay`), the SLF4J log |
-| `versions/fabric/<band>/` (`1.16`, `1.17`, `1.19`, `1.19.4`, `1.20`, `1.20.6`, `1.21`, `26`) | the Fabric / Quilt jar, one band each; the Gradle project is `:fabric-<band>` | entrypoint, the Mixin into `ServerLevel` (Fabric has no game event of its own), `Worlds`, `PlayerLanguage`, `AdminPermission`, `fabric.mod.json`. *Minecraft 26.x compatibility* (`.github/workflows/compat-26.yml`) checks the 26 band on every 26.x release |
-| `versions/forge/<band>/` (`1.18.2`, `1.19.2`, `1.19.4`, `1.20.1`, `1.21.1`, `1.21.10`, `1.21.11`, `26`), `versions/neoforge/<band>/` (`1.21`, `1.21.10`, `1.21.11`, `26`) | the Forge / NeoForge jar | entrypoints on Forge's and NeoForge's own `VanillaGameEvent`, `mods.toml` / `neoforge.mods.toml`. Forge `1.18.2 – 1.20.1` runs with SRG names, so those bands are remapped by `reobfJar` |
-| `shared/gametest/` | `fabric-1.21`, `fabric-26` (client gametest) | plays singleplayer with the mod, tests mob hearing reactions and `/mobsenses` in two languages, and captures 4K store screenshots |
+| `versions/fabric/<band>/` (`1.16`, `1.17`, `1.19`, `1.19.4`, `1.20`, `1.20.6`, `1.21`, `26`, `26.4`) | the Fabric / Quilt jar, one band each; the Gradle project is `:fabric-<band>` | entrypoint, the Mixin into `ServerLevel` (Fabric has no game event of its own), `Worlds`, `PlayerLanguage`, `AdminPermission`, `fabric.mod.json`. *Minecraft 26.x compatibility* (`.github/workflows/compat-26.yml`) checks the 26 / 26.4 bands on every 26.x release |
+| `versions/forge/<band>/` (`1.18.2`, `1.19.2`, `1.19.4`, `1.20.1`, `1.21.1`, `1.21.10`, `1.21.11`, `26`, `26.4`), `versions/neoforge/<band>/` (`1.21`, `1.21.10`, `1.21.11`, `26`, `26.4`) | the Forge / NeoForge jar | entrypoints on Forge's and NeoForge's own `VanillaGameEvent`, `mods.toml` / `neoforge.mods.toml`. Forge `1.18.2 – 1.20.1` runs with SRG names, so those bands are remapped by `reobfJar` |
+| `shared/gametest/` | `fabric-1.21`, `fabric-26`, `fabric-26.4` (client gametest) | plays singleplayer with the mod, tests mob hearing reactions and `/mobsenses` in two languages, and captures 4K store screenshots |
 | `universal/` | the universal jars | the dispatchers that pick the band of the running Minecraft: `BandAdapter` and `BandMixins` (Fabric), `ForgeDispatcher` and `NeoForgeDispatcher` |
 | `packaging/` | the build only | `MergeJars`: makes one jar out of the bands' jars (see below) |
 | `bukkit/` | own jar (Java 8 bytecode) | the plugin: the server side through the Bukkit/Paper API, with Paper `Pathfinder`/`MobGoals` in `PaperPathfinder` and a pure-Spigot fallback. `src/modern/` holds what needs a newer API (game events since 1.17, Folia's scheduler) and is loaded only where that API exists |
@@ -60,7 +60,7 @@ The repository description and topics live in `.github/about.json`. The *Reposit
 
 *In-game tests* (`.github/workflows/ingame.yml`) runs on every pull request and before every release:
 - **Servers:** `.github/scripts/server-smoke.sh` starts Fabric, Forge, NeoForge, Paper and Folia servers with the mod, primes a TNT next to a loaded chunk and runs `/mobsenses` from the console (status, help, presets, a refused value, a typo, debug particles, a world's preset and its undo, reload). It fails on bare text keys, a missing answer, a setting that was not saved, no game event reaching the mod, a failed Mixin, or an exception from the mod. Locally: `bash .github/scripts/server-smoke.sh fabric 1.21.1 build/libs/mob-senses-fabric-*.jar`.
-- **Client:** `./gradlew :fabric-26:runClientGameTest` (or `:fabric-1.21`) plays singleplayer with the mod, makes noise and runs `/mobsenses` as the player in English and Russian, and saves screenshots in `build/run/clientGameTest/screenshots/`.
+- **Client:** `./gradlew :fabric-26.4:runClientGameTest` (or `:fabric-26`, `:fabric-1.21`) plays singleplayer with the mod, makes noise and runs `/mobsenses` as the player in English and Russian, and saves screenshots in `build/run/clientGameTest/screenshots/`.
 - Logs and screenshots are attached to each run as artifacts.
 
 ### Releases
@@ -99,7 +99,7 @@ git clone https://github.com/Shamanalle/mob-senses.git
 cd mob-senses
 ./gradlew :common:test :packaging:test   # быстро: общая логика, переводы, склейка jar
 ./gradlew build                          # все версии; три файла релиза в build/libs/
-./gradlew :fabric-1.21:runServer         # или :fabric-26: dev-сервер с модом
+./gradlew :fabric-1.21:runServer         # или :fabric-26.4: dev-сервер с модом
 ./gradlew :bukkit:build                  # только плагин для Paper / Purpur / Folia / Spigot
 ```
 
@@ -110,9 +110,9 @@ cd mob-senses
 | `common/` | во все jar (синтаксис Java 17, API Java 8, без классов Minecraft) | логика чувств, настройки и пресеты (`ServerSettings`, `Preset`), `/mobsenses` (`AdminCommands`), тексты сервера (`ServerText`), **переводы и иконка** |
 | `common-j8/` | в общие jar и плагин | исходники `common/`, собранные в байткод Java 8 через Jabel |
 | `shared/mc-all/` | во все модули Fabric, Forge и NeoForge | `/mobsenses` на Brigadier (`MobSensesCommand`), клиентская команда `/mshud` (`ClientHudCommand`), обработка слуха/зрения/запаха (`ServerHearing`), затухание сквозь стены (`BlockAcoustics`), ИИ-цель расследования (`InvestigateGoal`), HUD скрытности (`StealthHudOverlay`), лог через SLF4J |
-| `versions/fabric/<диапазон>/` (`1.16`, `1.17`, `1.19`, `1.19.4`, `1.20`, `1.20.6`, `1.21`, `26`) | jar для Fabric / Quilt, по сборке на диапазон; проект Gradle — `:fabric-<диапазон>` | точка входа, Mixin в `ServerLevel` (своего события для игровых событий у Fabric нет), `Worlds`, `PlayerLanguage`, `AdminPermission`, `fabric.mod.json`. *Minecraft 26.x compatibility* (`.github/workflows/compat-26.yml`) проверяет диапазон 26 на каждом релизе 26.x |
-| `versions/forge/<диапазон>/` (`1.18.2`, `1.19.2`, `1.19.4`, `1.20.1`, `1.21.1`, `1.21.10`, `1.21.11`, `26`), `versions/neoforge/<диапазон>/` (`1.21`, `1.21.10`, `1.21.11`, `26`) | jar для Forge / NeoForge | точки входа на собственном `VanillaGameEvent` Forge и NeoForge, `mods.toml` / `neoforge.mods.toml`. Forge `1.18.2 – 1.20.1` работает с именами SRG, поэтому эти сборки переименовывает `reobfJar` |
-| `shared/gametest/` | `fabric-1.21`, `fabric-26` (client gametest) | играет в одиночном мире с модом, проверяет реакцию мобов на шум и `/mobsenses` на двух языках, делает 4K-скриншоты для магазинов |
+| `versions/fabric/<диапазон>/` (`1.16`, `1.17`, `1.19`, `1.19.4`, `1.20`, `1.20.6`, `1.21`, `26`, `26.4`) | jar для Fabric / Quilt, по сборке на диапазон; проект Gradle — `:fabric-<диапазон>` | точка входа, Mixin в `ServerLevel` (своего события для игровых событий у Fabric нет), `Worlds`, `PlayerLanguage`, `AdminPermission`, `fabric.mod.json`. *Minecraft 26.x compatibility* (`.github/workflows/compat-26.yml`) проверяет диапазоны 26 / 26.4 на каждом релизе 26.x |
+| `versions/forge/<диапазон>/` (`1.18.2`, `1.19.2`, `1.19.4`, `1.20.1`, `1.21.1`, `1.21.10`, `1.21.11`, `26`, `26.4`), `versions/neoforge/<диапазон>/` (`1.21`, `1.21.10`, `1.21.11`, `26`, `26.4`) | jar для Forge / NeoForge | точки входа на собственном `VanillaGameEvent` Forge и NeoForge, `mods.toml` / `neoforge.mods.toml`. Forge `1.18.2 – 1.20.1` работает с именами SRG, поэтому эти сборки переименовывает `reobfJar` |
+| `shared/gametest/` | `fabric-1.21`, `fabric-26`, `fabric-26.4` (client gametest) | играет в одиночном мире с модом, проверяет реакцию мобов на шум и `/mobsenses` на двух языках, делает 4K-скриншоты для магазинов |
 | `universal/` | в общие jar | диспетчеры, которые выбирают диапазон запущенного Minecraft: `BandAdapter` и `BandMixins` (Fabric), `ForgeDispatcher` и `NeoForgeDispatcher` |
 | `packaging/` | только в сборку | `MergeJars`: собирает один jar из jar диапазонов (см. ниже) |
 | `bukkit/` | свой jar (байткод Java 8) | плагин: серверная часть через API Bukkit/Paper, с путём через Paper `Pathfinder`/`MobGoals` в `PaperPathfinder` и фоллбэком для Spigot. В `src/modern/` то, чему нужен более новый API (игровые события с 1.17, планировщик Folia); загружается только там, где этот API есть |
@@ -141,7 +141,7 @@ README — это два файла: `README.md` на английском и `R
 
 *In-game tests* (`.github/workflows/ingame.yml`) запускается на каждый pull request и перед каждым релизом:
 - **Серверы:** `.github/scripts/server-smoke.sh` запускает серверы Fabric, Forge, NeoForge, Paper и Folia с модом, поджигает TNT у загруженного чанка и выполняет `/mobsenses` из консоли (статус, справка, пресеты, отклонённое значение, опечатка, отладочные частицы, пресет мира и его отмена, перечитывание).
-- **Клиент:** `./gradlew :fabric-26:runClientGameTest` (или `:fabric-1.21`) играет в одиночном мире с модом, шумит и выполняет `/mobsenses` от игрока на английском и русском, сохраняя скриншоты в `build/run/clientGameTest/screenshots/`.
+- **Клиент:** `./gradlew :fabric-26.4:runClientGameTest` (или `:fabric-26`, `:fabric-1.21`) играет в одиночном мире с модом, шумит и выполняет `/mobsenses` от игрока на английском и русском, сохраняя скриншоты в `build/run/clientGameTest/screenshots/`.
 - Логи и скриншоты прикладываются к каждому запуску как артефакты.
 
 ### Релизы

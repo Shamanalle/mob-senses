@@ -26,7 +26,7 @@
         "2-tab GUI"
       ],
       "shot": "docs/images/ui-hud.png",
-      "loaders": "<b>Fabric · Quilt · Forge · NeoForge · Paper · Folia</b> &nbsp; Minecraft 1.16.5 – 26.3"
+      "loaders": "<b>Fabric · Quilt · Forge · NeoForge · Paper · Folia</b> &nbsp; Minecraft 1.16.5 – 26.4.1"
     }
   },
   {
@@ -95,7 +95,7 @@
         "Folia ready"
       ],
       "shot": "docs/images/ui-server.png",
-      "loaders": "<b>Paper · Purpur · Folia · Spigot</b> &nbsp; Minecraft 1.16.5 – 26.3 &nbsp; Players need nothing"
+      "loaders": "<b>Paper · Purpur · Folia · Spigot</b> &nbsp; Minecraft 1.16.5 – 26.4.1 &nbsp; Players need nothing"
     }
   }
 ]

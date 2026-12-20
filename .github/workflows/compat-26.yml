@@ -1,9 +1,9 @@
 name: Minecraft 26.x compatibility
 
-# Checks the 26.x jar on every 26.x release of Minecraft, not only the one it is built against:
-# 1. the jar built for gradle.properties' mc26_minecraft links against that version and its latest
-#    Fabric API: every class, method, field, override and abstract method it uses resolves the same
-#    way (LinkCheck.java);
+# Checks the 26.x jars on every 26.x release of Minecraft, not only the ones they are built against:
+# 1. the jar built for the band's reference version (26.3 for 26.1-26.3, 26.4.1 for 26.4+) links against
+#    that version and its latest Fabric API: every class, method, field, override and abstract method it uses
+#    resolves the same way (LinkCheck.java);
 # 2. the method the mod's Mixin hooks into (ServerLevel.gameEvent) is there with the same signature;
 # and, for information, whether the sources also compile against that version.
 # The Minecraft versions come from Mojang's version list, the Fabric API versions from Fabric's maven.
@@ -12,6 +12,9 @@ on:
   pull_request:
     paths:
       - 'versions/fabric/26/**'
+      - 'versions/fabric/26.4/**'
+      - 'shared/mc-26/**'
+      - 'shared/mc-26.4/**'
       - 'shared/mc-all/**'
       - 'common/src/main/**'
       - 'gradle.properties'
@@ -46,8 +49,13 @@ jobs:
               echo "::warning::No Fabric API for Minecraft ${mc}; skipped"
               continue
             fi
-            echo "Minecraft ${mc}: Fabric API ${api}"
-            entries+=("$(jq -cn --arg mc "${mc}" --arg api "${api}" '{mc: $mc, api: $api}')")
+            if [ "$(printf '%s\n%s\n' "26.4" "${mc}" | sort -V | head -1)" = "26.4" ]; then
+              module="fabric-26.4"; dir="versions/fabric/26.4"; target="mc26.4.x"; prop="mc26_4"
+            else
+              module="fabric-26"; dir="versions/fabric/26"; target="mc26.1-26.3"; prop="mc26"
+            fi
+            echo "Minecraft ${mc} (${module}): Fabric API ${api}"
+            entries+=("$(jq -cn --arg mc "${mc}" --arg api "${api}" --arg module "${module}" --arg dir "${dir}" --arg target "${target}" --arg prop "${prop}" '{mc: $mc, api: $api, module: $module, dir: $dir, target: $target, prop: $prop}')")
           done
           if [ "${#entries[@]}" -eq 0 ]; then
             echo "::error::No 26.x release with a Fabric API found"
@@ -84,16 +92,16 @@ jobs:
 
       - name: Build the jar for the reference version
         run: |
-          ./gradlew :fabric-26:assemble :fabric-26:writeCompileClasspath --no-daemon
+          ./gradlew :${{ matrix.module }}:assemble :${{ matrix.module }}:writeCompileClasspath --no-daemon
           version=$(grep '^mod_version=' gradle.properties | cut -d= -f2)
-          cp "versions/fabric/26/build/libs/mob-senses-fabric-${version}+mc26.x.jar" "${RUNNER_TEMP}/mod.jar"
-          cp versions/fabric/26/build/compile-classpath.txt "${RUNNER_TEMP}/reference-classpath.txt"
+          cp "${{ matrix.dir }}/build/libs/mob-senses-fabric-${version}+${{ matrix.target }}.jar" "${RUNNER_TEMP}/mod.jar"
+          cp "${{ matrix.dir }}/build/compile-classpath.txt" "${RUNNER_TEMP}/reference-classpath.txt"
 
       - name: Classpath of Minecraft ${{ matrix.mc }}
         run: |
-          ./gradlew :fabric-26:writeCompileClasspath --no-daemon \
-            -Pmc26_minecraft=${{ matrix.mc }} -Pmc26_fabric_api=${{ matrix.api }}
-          cp versions/fabric/26/build/compile-classpath.txt "${RUNNER_TEMP}/target-classpath.txt"
+          ./gradlew :${{ matrix.module }}:writeCompileClasspath --no-daemon \
+            -P${{ matrix.prop }}_minecraft=${{ matrix.mc }} -P${{ matrix.prop }}_fabric_api=${{ matrix.api }}
+          cp "${{ matrix.dir }}/build/compile-classpath.txt" "${RUNNER_TEMP}/target-classpath.txt"
 
       # For information only: what ships is the jar built for the reference version, and the two
       # checks after this one decide whether it runs here. Compiling against older Fabric API
@@ -103,8 +111,8 @@ jobs:
         id: compile
         continue-on-error: true
         run: |
-          ./gradlew :fabric-26:compileJava --no-daemon \
-            -Pmc26_minecraft=${{ matrix.mc }} -Pmc26_fabric_api=${{ matrix.api }}
+          ./gradlew :${{ matrix.module }}:compileJava --no-daemon \
+            -P${{ matrix.prop }}_minecraft=${{ matrix.mc }} -P${{ matrix.prop }}_fabric_api=${{ matrix.api }}
 
       - name: Check the reference jar links against Minecraft ${{ matrix.mc }}
         id: link

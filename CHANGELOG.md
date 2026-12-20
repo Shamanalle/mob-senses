@@ -5,6 +5,18 @@ each version is in English, then in Russian.
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-19
+
+### English
+
+#### Added
+- **Minecraft 26.4 & 26.4.1 support.** Updated Mob Senses (including the Stealth HUD, in-game settings screen, sound occlusion, and visibility rules) for **Minecraft 26.4 and 26.4.1** across **Fabric, Quilt, Forge, NeoForge, Paper, Purpur, Folia, and Spigot** — bundled inside the same three universal downloads (`1.16.5 – 26.4.1`).
+
+### Русский
+
+#### Добавлено
+- **Поддержка Minecraft 26.4 и 26.4.1.** Обновили Mob Senses (включая Stealth HUD, внутриигровой экран настроек, распространение звука через блоки и скрытность) для **Minecraft 26.4 и 26.4.1** на **Fabric, Quilt, Forge, NeoForge, Paper, Purpur, Folia и Spigot** — всё по-прежнему в тех же трёх универсальных файлах для `1.16.5 – 26.4.1`.
+
 ## [1.9.1] - 2026-12-13
 
 ### English

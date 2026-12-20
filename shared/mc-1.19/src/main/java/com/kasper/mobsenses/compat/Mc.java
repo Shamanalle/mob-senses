@@ -27,6 +27,12 @@ public final class Mc {
         widget.y = y;
     }
 
+    public static void setVisible(AbstractWidget widget, boolean visible) {
+        if (widget != null) {
+            widget.visible = visible;
+        }
+    }
+
     public static void openScreen(Minecraft client, Screen screen) {
         if (client != null) {
             client.setScreen(screen);

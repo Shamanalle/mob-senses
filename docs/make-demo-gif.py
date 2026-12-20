@@ -166,7 +166,7 @@ def main():
             s4,
             "4 · STEALTH & LIVE CONFIG",
             "Sneak in the Dark + 45+ Settings & Presets",
-            "Server-side (vanilla clients can join) · Fabric, Quilt, Forge, NeoForge & Paper 1.16.5–26.3.",
+            "Server-side (vanilla clients can join) · Fabric, Quilt, Forge, NeoForge & Paper 1.16.5–26.4.1.",
             (88, 214, 141),
         ),
     ]

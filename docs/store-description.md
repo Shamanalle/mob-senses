@@ -14,7 +14,7 @@ The Modrinth project page is `docs/modrinth.md`: the whole page in English, with
 
 **Summary:** Mobs hear steps, blocks, gunshots (TaCZ, Point Blank, Superb Warfare vehicles) & Voice Chat through walls, react to flashlights, mob FOV, darkness stealth & blood trails. HUD & GUI for Fabric, Forge, NeoForge & Paper.
 
-**Plugin summary:** Server plugin for Paper, Purpur, Folia & Spigot (1.16.5–26.3): mobs hear steps, blocks & Simple Voice Chat through walls, spot torchlight vs darkness and track blood trails — vanilla clients need nothing installed.
+**Plugin summary:** Server plugin for Paper, Purpur, Folia & Spigot (1.16.5–26.4.1): mobs hear steps, blocks & Simple Voice Chat through walls, spot torchlight vs darkness and track blood trails — vanilla clients need nothing installed.
 
 **Hangar summary (≤ 120 chars):** Mobs hear steps, blocks & Simple Voice Chat through walls, spot torchlight & track blood trails. Vanilla clients join!
 
@@ -51,7 +51,7 @@ The Modrinth project page is `docs/modrinth.md`: the whole page in English, with
 
 **Краткое описание мода** (на площадках на английском, строка `**Summary:**` выше, укладывается в лимит 250 у CurseForge и 256 у Modrinth). Перевод: Мобы слышат шаги, блоки, выстрелы (TaCZ, Point Blank, техника Superb Warfare) и голосовой чат сквозь стены, реагируют на фонарики, угол зрения мобов, темноту и след крови. HUD и GUI для Fabric, Forge, NeoForge и Paper.
 
-**Краткое описание плагина** (строка `**Plugin summary:**` выше для CurseForge Bukkit и SpigotMC; строка `**Hangar summary**` до 120 символов — для PaperMC Hangar). Перевод: Серверный плагин для Paper, Purpur, Folia и Spigot (1.16.5–26.3): мобы слышат шаги, блоки и Simple Voice Chat сквозь стены, видят факел в руке и идут по следу крови — игрокам не нужны моды.
+**Краткое описание плагина** (строка `**Plugin summary:**` выше для CurseForge Bukkit и SpigotMC; строка `**Hangar summary**` до 120 символов — для PaperMC Hangar). Перевод: Серверный плагин для Paper, Purpur, Folia и Spigot (1.16.5–26.4.1): мобы слышат шаги, блоки и Simple Voice Chat сквозь стены, видят факел в руке и идут по следу крови — игрокам не нужны моды.
 
 **Категории:** Game Mechanics, Mobs, Adventure, Utility (Hangar: Gameplay, Admin Tools).
 

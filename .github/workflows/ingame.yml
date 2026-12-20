@@ -62,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One jar for every Fabric version across 1.16.5 - 26.3, so each job also checks that it picks the right band
+          # One jar for every Fabric version across 1.16.5 - 26.4.1, so each job also checks that it picks the right band
           - { loader: fabric, mc: '1.16.5', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '8' }
           - { loader: fabric, mc: '1.17.1', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '17' }
           - { loader: fabric, mc: '1.19.2', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '17' }
@@ -73,7 +73,9 @@ jobs:
           - { loader: fabric, mc: '1.21.11', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '21' }
           - { loader: fabric, mc: '26.1', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '25' }
           - { loader: fabric, mc: '26.3', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '25' }
-          # One jar for Forge and NeoForge across 1.16.5 - 26.3 (Forge 1.16.5 runs on Java 8, 1.17.1 on Java 16)
+          - { loader: fabric, mc: '26.4', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '25' }
+          - { loader: fabric, mc: '26.4.1', jar: 'mob-senses-fabric-*+mc1.16.5-26.x.jar', java: '25' }
+          # One jar for Forge and NeoForge across 1.16.5 - 26.4.1 (Forge 1.16.5 runs on Java 8, 1.17.1 on Java 16)
           - { loader: forge, mc: '1.16.5', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '8', version: 'forge116_version', alt_version: 'forge1165_version' }
           - { loader: forge, mc: '1.17.1', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '16', version: 'forge117_version' }
           - { loader: forge, mc: '1.18.2', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '17', version: 'forge118_version' }
@@ -89,6 +91,7 @@ jobs:
           - { loader: forge, mc: '1.21.10', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '21', version: 'forge12110_version' }
           - { loader: forge, mc: '1.21.11', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '21', version: 'forge12111_version' }
           - { loader: forge, mc: '26.3', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '25', version: 'forge26_version' }
+          - { loader: forge, mc: '26.4.1', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '25', version: 'forge26_4_version' }
           # NeoForge for 1.20.1 is a fork of Forge and loads the Forge 1.20.1 band
           - { loader: neoforge, mc: '1.20.1', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '17', version: 'nf1201_forge' }
           - { loader: neoforge, mc: '1.20.2', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '17', version: 'nf1202_neoforge' }
@@ -101,6 +104,7 @@ jobs:
           - { loader: neoforge, mc: '1.21.10', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '21', version: 'nf12110_neoforge' }
           - { loader: neoforge, mc: '1.21.11', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '21', version: 'nf12111_neoforge' }
           - { loader: neoforge, mc: '26.3', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '25', version: 'nf26_neoforge' }
+          - { loader: neoforge, mc: '26.4.1', jar: 'mob-senses-forge-neoforge-*+mc1.16.5-26.x.jar', java: '25', version: 'nf26_4_neoforge' }
           # Paper 1.16.5 runs on Java 8: that is where the plugin's Java 8 bytecode loads for real
           - { loader: paper, mc: '1.16.5', jar: 'mob-senses-bukkit-*.jar', java: '8' }
           - { loader: paper, mc: '1.17.1', jar: 'mob-senses-bukkit-*.jar', java: '17' }
@@ -152,6 +156,7 @@ jobs:
         include:
           - { module: fabric-1.21, dir: versions/fabric/1.21, mc: '1.21.8' }
           - { module: fabric-26, dir: versions/fabric/26, mc: '26.3' }
+          - { module: fabric-26.4, dir: versions/fabric/26.4, mc: '26.4.1' }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -165,7 +170,7 @@ jobs:
             25
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-      # Software OpenGL and Vulkan (Mesa llvmpipe / lavapipe): 26.3 draws through either, and the
+      # Software OpenGL and Vulkan (Mesa llvmpipe / lavapipe): 26.3+ draws through either, and the
       # runner's X server alone offers neither a matching GLX visual nor a Vulkan surface
       - name: Software graphics
         run: |
