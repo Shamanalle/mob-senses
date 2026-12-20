@@ -3,9 +3,9 @@ package com.kasper.mobsenses.client;
 import com.kasper.mobsenses.AdminCommands;
 import com.kasper.mobsenses.MobSenses;
 import com.kasper.mobsenses.Reply;
+import com.kasper.mobsenses.compat.CommandCompat;
 import com.kasper.mobsenses.server.ReplyComponents;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.suggestion.Suggestions;
@@ -112,9 +112,9 @@ public final class ClientHudCommand {
     private static <S> void registerLiteral(CommandDispatcher<S> dispatcher, String name) {
         dispatcher.register(LiteralArgumentBuilder.<S>literal(name)
                 .executes(ctx -> run(""))
-                .then(RequiredArgumentBuilder.<S, String>argument("args", StringArgumentType.greedyString())
-                        .suggests((ctx, builder) -> suggest(builder))
-                        .executes(ctx -> run(StringArgumentType.getString(ctx, "args")))));
+                .then(RequiredArgumentBuilder.<S, String>argument("args", CommandCompat.greedyString())
+                        .suggests(CommandCompat.clientSuggestions(ClientHudCommand::suggest))
+                        .executes(ctx -> run(CommandCompat.getString(ctx, "args")))));
     }
 
     private static int run(String args) {
